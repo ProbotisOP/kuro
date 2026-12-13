@@ -1,0 +1,8 @@
+# Build artifacts & local dependencies
+node_modules/
+dist/
+src-tauri/target/
+Kuro.exe
+*.log
+.DS_Store
+Thumbs.db

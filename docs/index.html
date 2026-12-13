@@ -1,0 +1,1345 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kuro — Pure Rust Dynamic Notch for Windows 11</title>
+  <meta name="description" content="A 2 MB pure-Rust Direct2D + DirectComposition Dynamic Notch for Windows 11. Zero WebView2, ~45 MB RAM, Storage Radar, Behind My Back privacy timeline, Smart Window Layouts, and Living Pulses." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Syne:wght@700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #050608;
+      --surface: #0c0e13;
+      --surface-hi: #13161f;
+      --border: rgba(255, 255, 255, 0.10);
+      --border-hi: rgba(255, 255, 255, 0.22);
+      --ink: #f4f6fb;
+      --ink-muted: #a6b0c4;
+      --ink-dim: #8f9ab2;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --purple: #a78bfa;
+      --ease: cubic-bezier(0.19, 1, 0.22, 1);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    ::selection { background: rgba(56, 189, 248, 0.28); color: #fff; }
+    html {
+      scroll-behavior: smooth;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: 'Barlow', -apple-system, BlinkMacSystemFont, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      scrollbar-color: rgba(255,255,255,0.16) var(--bg);
+      scrollbar-width: thin;
+    }
+    body {
+      background:
+        radial-gradient(1000px 560px at 50% -120px, rgba(56, 189, 248, 0.13), transparent 70%),
+        radial-gradient(640px 420px at 82% 28%, rgba(167, 139, 250, 0.06), transparent 70%),
+        var(--bg);
+      min-height: 100vh;
+      overflow-x: hidden;
+      line-height: 1.6;
+    }
+
+    ::-webkit-scrollbar { width: 8px; }
+    ::-webkit-scrollbar-track { background: var(--bg); }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.14); border-radius: 99px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.26); }
+
+    a { color: inherit; text-decoration: none; text-underline-offset: 4px; }
+    button { font: inherit; color: inherit; cursor: pointer; background: none; border: none; }
+    button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 10px; }
+
+    .mono { font-family: 'JetBrains Mono', monospace; font-variant-numeric: tabular-nums; }
+    .num { font-variant-numeric: tabular-nums; }
+
+    /* =====================================================================
+       LIVE INTERACTIVE KURO NOTCH SIMULATOR (PINNED TOP-CENTER)
+       ===================================================================== */
+    .notch-stage {
+      position: fixed;
+      top: 0;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .kuro-notch {
+      pointer-events: auto;
+      position: relative;
+      background: #06070a;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-top: none;
+      border-radius: 0 0 18px 18px;
+      color: var(--ink);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.72), 0 2px 10px rgba(0,0,0,0.45);
+      transition:
+        width 420ms var(--ease),
+        height 420ms var(--ease),
+        border-radius 420ms var(--ease),
+        background 280ms var(--ease),
+        border-color 280ms var(--ease),
+        box-shadow 280ms var(--ease);
+      overflow: hidden;
+      width: 248px;
+      height: 30px;
+      user-select: none;
+    }
+
+    .kuro-notch[data-surface="glass"] {
+      background: linear-gradient(145deg, rgba(24, 30, 44, 0.72), rgba(14, 18, 28, 0.56));
+      backdrop-filter: blur(24px) saturate(160%);
+      -webkit-backdrop-filter: blur(24px) saturate(160%);
+      border-color: rgba(255, 255, 255, 0.30);
+    }
+    .kuro-notch[data-surface="light"] {
+      background: rgba(245, 246, 250, 0.96);
+      color: #111318;
+      border-color: rgba(15, 20, 34, 0.14);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+    }
+
+    .kuro-notch[data-state="tucked"] {
+      width: 144px;
+      height: 8px;
+      border-radius: 0 0 6px 6px;
+    }
+    .kuro-notch[data-state="pulse"] {
+      width: 368px;
+      height: 48px;
+      border-radius: 0 0 18px 18px;
+    }
+    .kuro-notch[data-state="peek"] {
+      width: 392px;
+      height: 92px;
+      border-radius: 0 0 22px 22px;
+    }
+    .kuro-notch[data-state="panel"] {
+      width: min(636px, calc(100vw - 24px));
+      height: 332px;
+      border-radius: 0 0 24px 24px;
+    }
+
+    .kuro-notch[data-tone="green"] { border-color: rgba(52, 211, 153, 0.65); }
+    .kuro-notch[data-tone="amber"] { border-color: rgba(251, 191, 36, 0.65); }
+    .kuro-notch[data-tone="red"]   { border-color: rgba(248, 113, 113, 0.72); }
+    .kuro-notch[data-tone="blue"]  { border-color: rgba(56, 189, 248, 0.65); }
+
+    .notch-inner {
+      width: 100%;
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+
+    .notch-tucked-bar {
+      width: 56px;
+      height: 3px;
+      border-radius: 99px;
+      background: var(--accent);
+      animation: breathe 2.2s ease-in-out infinite;
+    }
+    @keyframes breathe {
+      0%, 100% { opacity: 0.45; transform: scaleX(0.84); }
+      50%      { opacity: 1; transform: scaleX(1.06); }
+    }
+
+    .notch-dormant {
+      width: 100%;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .eq-bars {
+      display: flex;
+      align-items: center;
+      gap: 2.5px;
+      height: 14px;
+    }
+    .eq-bars span {
+      display: block;
+      width: 2.5px;
+      border-radius: 99px;
+      background: var(--accent);
+      animation: eq 0.9s ease-in-out infinite alternate;
+    }
+    .eq-bars span:nth-child(1) { height: 6px; animation-delay: 0.05s; }
+    .eq-bars span:nth-child(2) { height: 12px; animation-delay: 0.2s; }
+    .eq-bars span:nth-child(3) { height: 9px; animation-delay: 0.35s; }
+    .eq-bars span:nth-child(4) { height: 14px; animation-delay: 0.1s; }
+    .eq-bars span:nth-child(5) { height: 7px; animation-delay: 0.45s; }
+    @keyframes eq {
+      from { transform: scaleY(0.32); }
+      to   { transform: scaleY(1); }
+    }
+
+    .notch-pulse {
+      width: 100%;
+      padding: 0 14px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .pulse-badge {
+      padding: 3px 8px;
+      border-radius: 99px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      flex-shrink: 0;
+    }
+    .pulse-copy { flex: 1; min-width: 0; text-align: left; }
+    .pulse-title { font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pulse-sub { font-size: 11px; opacity: 0.68; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .pulse-btn {
+      padding: 4px 10px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 600;
+      flex-shrink: 0;
+      background: rgba(52, 211, 153, 0.2);
+      color: var(--green);
+      transition: background 180ms var(--ease);
+    }
+    .pulse-btn:hover { background: rgba(52, 211, 153, 0.34); }
+
+    .notch-peek {
+      width: 100%;
+      height: 100%;
+      padding: 10px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    .peek-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 600;
+    }
+    .peek-bot {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .peek-art {
+      width: 42px;
+      height: 42px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #f97316, #7c2d12);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    .peek-meta { flex: 1; min-width: 0; text-align: left; }
+    .peek-track { font-size: 13px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .peek-artist { font-size: 11px; opacity: 0.65; }
+    .peek-ctrl { display: flex; align-items: center; gap: 6px; }
+    .peek-play {
+      width: 30px;
+      height: 30px;
+      border-radius: 50%;
+      background: currentColor;
+      display: grid;
+      place-items: center;
+    }
+
+    .notch-panel {
+      width: 100%;
+      height: 100%;
+      padding: 10px 14px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .panel-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid rgba(128,128,128,0.18);
+    }
+    .panel-tabs { display: flex; gap: 4px; flex-wrap: wrap; }
+    .panel-tab {
+      padding: 4px 10px;
+      border-radius: 99px;
+      font-size: 11px;
+      font-weight: 600;
+      opacity: 0.65;
+      transition: all 180ms var(--ease);
+    }
+    .panel-tab.active, .panel-tab:hover {
+      opacity: 1;
+      background: rgba(56, 189, 248, 0.2);
+    }
+    .panel-body {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      text-align: left;
+      overflow: hidden;
+    }
+    .p-box {
+      background: rgba(128, 128, 128, 0.10);
+      border: 1px solid rgba(128, 128, 128, 0.14);
+      border-radius: 14px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .p-box h4 { font-size: 12px; font-weight: 700; }
+    .p-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      padding: 4px 0;
+      border-bottom: 1px solid rgba(128,128,128,0.10);
+    }
+    .p-row:last-child { border-bottom: none; }
+
+    /* =====================================================================
+       TOP NAVIGATION (DISCREET, CLEARS CENTER NOTCH)
+       ===================================================================== */
+    .topnav {
+      max-width: 1240px;
+      margin: 0 auto;
+      padding: 20px 28px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .nav-right {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-family: 'Syne', sans-serif;
+      font-weight: 800;
+      font-size: 18px;
+      letter-spacing: -0.02em;
+    }
+    .brand-mark {
+      width: 28px;
+      height: 28px;
+      border-radius: 9px;
+      background: #10131b;
+      border: 1px solid var(--border-hi);
+      display: grid;
+      place-items: center;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 22px;
+      font-size: 13.5px;
+      font-weight: 500;
+      color: var(--ink-muted);
+    }
+    .nav-links a:hover { color: var(--ink); }
+    .nav-cta {
+      padding: 8px 16px;
+      border-radius: 99px;
+      background: var(--ink);
+      color: #06070a;
+      font-weight: 700;
+      font-size: 13px;
+      transition: transform 200ms var(--ease), opacity 200ms var(--ease);
+    }
+    .nav-cta:hover { transform: translateY(-1px); opacity: 0.92; }
+
+    /* =====================================================================
+       LAYOUT CONTAINERS
+       ===================================================================== */
+    .wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0 28px;
+    }
+
+    /* =====================================================================
+       HERO
+       ===================================================================== */
+    .hero {
+      padding: 82px 0 64px;
+      text-align: center;
+    }
+    .hero h1 {
+      font-family: 'Syne', sans-serif;
+      font-weight: 800;
+      font-size: clamp(2.8rem, 6.4vw, 5.2rem);
+      line-height: 0.98;
+      letter-spacing: -0.04em;
+      max-width: 15ch;
+      margin: 0 auto 24px;
+      text-wrap: balance;
+    }
+    .hero-sub {
+      font-size: clamp(1.02rem, 1.4vw, 1.2rem);
+      color: var(--ink-muted);
+      max-width: 58ch;
+      margin: 0 auto 36px;
+      text-wrap: pretty;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 14px;
+      margin-bottom: 26px;
+    }
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      padding: 15px 28px;
+      border-radius: 99px;
+      background: var(--ink);
+      color: #050608;
+      font-weight: 700;
+      font-size: 15px;
+      box-shadow: 0 12px 32px rgba(255, 255, 255, 0.10);
+      transition: transform 220ms var(--ease), box-shadow 220ms var(--ease);
+    }
+    .btn-primary:hover { transform: translateY(-2px); box-shadow: 0 18px 40px rgba(255, 255, 255, 0.16); }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      padding: 14px 24px;
+      border-radius: 99px;
+      background: var(--surface);
+      border: 1px solid var(--border-hi);
+      color: var(--ink);
+      font-weight: 600;
+      font-size: 14.5px;
+      transition: background 200ms var(--ease), border-color 200ms var(--ease);
+    }
+    .btn-secondary:hover { background: var(--surface-hi); border-color: rgba(255,255,255,0.36); }
+
+    .install-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      max-width: 100%;
+      padding: 10px 12px 10px 18px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      font-size: 13px;
+      color: var(--ink-muted);
+      margin-bottom: 44px;
+    }
+    .install-pill code {
+      overflow-x: auto;
+      white-space: nowrap;
+      color: var(--ink);
+    }
+    .copy-btn {
+      padding: 6px 12px;
+      border-radius: 9px;
+      background: rgba(255,255,255,0.08);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 600;
+      flex-shrink: 0;
+      transition: background 180ms var(--ease);
+    }
+    .copy-btn:hover { background: rgba(56, 189, 248, 0.25); color: var(--accent); }
+
+    /* Interactive Sandbox Controls */
+    .sandbox-dock {
+      display: inline-flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 10px 14px;
+      border-radius: 18px;
+      background: rgba(16, 19, 27, 0.85);
+      border: 1px solid var(--border);
+    }
+    .sandbox-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-dim);
+      padding: 0 8px 0 4px;
+    }
+    .sim-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 13px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.06);
+      border: 1px solid rgba(255,255,255,0.08);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink);
+      transition: background 180ms var(--ease), border-color 180ms var(--ease), transform 180ms var(--ease);
+    }
+    .sim-btn:hover {
+      background: rgba(255,255,255,0.12);
+      border-color: rgba(255,255,255,0.24);
+      transform: translateY(-1px);
+    }
+    .sim-btn.active {
+      background: rgba(56, 189, 248, 0.22);
+      border-color: rgba(56, 189, 248, 0.55);
+      color: var(--accent);
+    }
+    .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
+
+    /* =====================================================================
+       LOOM DEMO STAGE
+       ===================================================================== */
+    .section {
+      padding: 88px 0;
+      border-top: 1px solid var(--border);
+    }
+    .sec-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 24px;
+      margin-bottom: 36px;
+    }
+    .sec-head h2 {
+      font-family: 'Syne', sans-serif;
+      font-weight: 800;
+      font-size: clamp(1.9rem, 3.6vw, 3rem);
+      letter-spacing: -0.03em;
+      line-height: 1.05;
+      max-width: 18ch;
+      text-wrap: balance;
+    }
+    .sec-head p {
+      color: var(--ink-muted);
+      max-width: 44ch;
+      font-size: 15.5px;
+    }
+
+    .loom-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 10;
+      border-radius: 22px;
+      overflow: hidden;
+      background: #0a0c10;
+      border: 1px solid var(--border-hi);
+      box-shadow: 0 32px 90px rgba(0, 0, 0, 0.72);
+    }
+    .loom-frame iframe {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border: 0;
+    }
+
+    /* =====================================================================
+       INTERACTIVE SCREENSHOT STAGE (REAL EXTRACTED CAPTURES)
+       ===================================================================== */
+    .stage-grid {
+      display: grid;
+      grid-template-columns: 310px 1fr;
+      gap: 24px;
+      align-items: start;
+    }
+    .stage-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+    .stage-item {
+      text-align: left;
+      padding: 16px 18px;
+      border-radius: 16px;
+      border: 1px solid transparent;
+      background: transparent;
+      transition: background 200ms var(--ease), border-color 200ms var(--ease);
+    }
+    .stage-item:hover {
+      background: rgba(255,255,255,0.035);
+    }
+    .stage-item.active {
+      background: var(--surface);
+      border-color: var(--border-hi);
+    }
+    .stage-item h3 {
+      font-size: 15px;
+      font-weight: 700;
+      margin-bottom: 4px;
+      color: var(--ink);
+    }
+    .stage-item p {
+      font-size: 13px;
+      color: var(--ink-muted);
+      line-height: 1.48;
+    }
+
+    .stage-viewport {
+      border-radius: 22px;
+      overflow: hidden;
+      background: #090b0f;
+      border: 1px solid var(--border-hi);
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.65);
+    }
+    .stage-viewport img {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 16 / 10;
+      object-fit: cover;
+      object-position: center;
+    }
+    .stage-caption {
+      padding: 16px 22px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
+    .stage-caption strong { color: var(--ink); }
+
+    /* =====================================================================
+       BENCHMARK & ARCHITECTURE SPLIT
+       ===================================================================== */
+    .bench-grid {
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 36px;
+      align-items: center;
+    }
+    .bars-box {
+      padding: 28px;
+      border-radius: 22px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+    .metric-row { display: flex; flex-direction: column; gap: 8px; }
+    .metric-top {
+      display: flex;
+      justify-content: space-between;
+      font-size: 13.5px;
+      font-weight: 600;
+    }
+    .bar-track {
+      height: 11px;
+      border-radius: 99px;
+      background: rgba(255,255,255,0.06);
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 99px;
+    }
+
+    .pulse-list {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .pulse-chip {
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+    .pulse-chip strong {
+      display: block;
+      font-size: 13.5px;
+      margin-bottom: 3px;
+    }
+    .pulse-chip span {
+      font-size: 12.5px;
+      color: var(--ink-muted);
+      line-height: 1.4;
+      display: block;
+    }
+
+    /* =====================================================================
+       INSTALL & SHORTCUTS
+       ===================================================================== */
+    .install-grid {
+      display: grid;
+      grid-template-columns: 1.1fr 0.9fr;
+      gap: 24px;
+    }
+    .install-panel {
+      padding: 28px;
+      border-radius: 22px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .install-panel h3 {
+      font-family: 'Syne', sans-serif;
+      font-size: 20px;
+      font-weight: 700;
+    }
+    .install-panel p { color: var(--ink-muted); font-size: 14px; }
+    .cmd-block {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 14px;
+      border-radius: 12px;
+      background: #06070a;
+      border: 1px solid var(--border);
+      font-size: 12px;
+    }
+    .cmd-block code {
+      white-space: nowrap;
+      overflow-x: auto;
+      color: var(--ink);
+    }
+    .kbd-list { display: flex; flex-direction: column; gap: 10px; }
+    .kbd-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 13.5px;
+      color: var(--ink-muted);
+    }
+    .kbd-row:last-child { border-bottom: none; }
+    kbd {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11.5px;
+      padding: 4px 10px;
+      border-radius: 7px;
+      background: #141822;
+      border: 1px solid var(--border-hi);
+      color: var(--ink);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    /* =====================================================================
+       FOOTER & CREATOR LINKS
+       ===================================================================== */
+    footer {
+      padding: 64px 0 72px;
+      border-top: 1px solid var(--border);
+    }
+    .foot-flex {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 28px;
+    }
+    .foot-note { color: var(--ink-muted); font-size: 14px; max-width: 44ch; }
+    .creator-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .social-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: 99px;
+      background: var(--surface);
+      border: 1px solid var(--border-hi);
+      font-size: 13.5px;
+      font-weight: 600;
+      transition: transform 180ms var(--ease), background 180ms var(--ease), border-color 180ms var(--ease);
+    }
+    .social-btn:hover { transform: translateY(-2px); background: var(--surface-hi); }
+    .social-btn.coffee {
+      background: rgba(251, 191, 36, 0.14);
+      border-color: rgba(251, 191, 36, 0.42);
+      color: var(--amber);
+    }
+    .social-btn.coffee:hover { background: rgba(251, 191, 36, 0.24); }
+
+    @media (max-width: 900px) {
+      .stage-grid, .bench-grid, .install-grid { grid-template-columns: 1fr; }
+      .pulse-list { grid-template-columns: 1fr; }
+      .nav-links { display: none; }
+      .hero { padding-top: 72px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- LIVE INTERACTIVE KURO NOTCH (Hover to Peek, Click to Expand, Try Pulses Below) -->
+  <div class="notch-stage" aria-label="Interactive Kuro Notch Simulator">
+    <div id="kuroNotch" class="kuro-notch" data-state="dormant" data-surface="obsidian" data-tone="">
+      <div id="notchInner" class="notch-inner"></div>
+    </div>
+  </div>
+
+  <!-- NAVIGATION -->
+  <header class="topnav">
+    <a href="#" class="brand">
+      <span class="brand-mark">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <rect x="2" y="3" width="12" height="5" rx="2.5" fill="#f4f6fb"/>
+          <rect x="5" y="10" width="6" height="2.4" rx="1.2" fill="#38bdf8"/>
+        </svg>
+      </span>
+      Kuro
+    </a>
+    <div class="nav-right">
+      <nav class="nav-links">
+        <a href="#demo">Demo</a>
+        <a href="#showcase">Inside</a>
+        <a href="#pulses">Pulses</a>
+        <a href="#install">Install</a>
+        <a href="https://github.com/ProbotisOP/kuro" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+      <a class="nav-cta" href="https://github.com/ProbotisOP/kuro/releases/latest/download/Kuro.exe">Download 2 MB</a>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <!-- HERO -->
+    <section class="hero">
+      <h1>The notch Windows 11 forgot.</h1>
+      <p class="hero-sub">
+        A <span class="mono">2 MB</span> pure-Rust Direct2D command deck with zero WebView2. It tucks into a 5px bezel line after 10 seconds, dances to your music, catches Phone Link OTPs, exposes what apps do behind your back, and snaps windows in one click.
+      </p>
+
+      <div class="hero-actions">
+        <a class="btn-primary" href="https://github.com/ProbotisOP/kuro/releases/latest/download/Kuro.exe">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3a1 1 0 0 1 1 1v9.59l2.3-2.3a1 1 0 1 1 1.4 1.42l-4 4a1 1 0 0 1-1.4 0l-4-4a1 1 0 1 1 1.4-1.42l2.3 2.3V4a1 1 0 0 1 1-1ZM5 19a1 1 0 0 1 1-1h12a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1Z"/></svg>
+          Download Kuro.exe (Standalone)
+        </a>
+        <a class="btn-secondary" href="https://github.com/ProbotisOP/kuro" target="_blank" rel="noopener">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.1.68-.22.68-.49v-1.72c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.72 0 0 .84-.28 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.46.1 2.72.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9v2.82c0 .27.18.6.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
+          Star on GitHub
+        </a>
+        <a class="btn-secondary" href="https://buymeacoffee.com/ProbotisOP" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6a1 1 0 0 1 1-1h11a4 4 0 0 1 0 8h-1.1A6 6 0 0 1 9 18H8a4 4 0 0 1-4-4V6Zm12 5a2 2 0 1 0 0-4h-1v4h1ZM5 20a1 1 0 0 1 1-1h11a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1Z"/></svg>
+          Buy Me a Coffee
+        </a>
+      </div>
+
+      <div class="install-pill">
+        <code id="installCmd" class="mono">irm https://raw.githubusercontent.com/ProbotisOP/kuro/main/install.ps1 | iex</code>
+        <button class="copy-btn" id="copyInstallBtn" type="button">Copy</button>
+      </div>
+
+      <br />
+
+      <!-- Live Simulator Trigger Deck -->
+      <div class="sandbox-dock" role="group" aria-label="Try live Kuro notch interactions">
+        <span class="sandbox-label">Try the live notch above</span>
+        <button class="sim-btn" data-sim="music" type="button"><span class="dot" style="background:var(--accent)"></span>Music Pulse</button>
+        <button class="sim-btn" data-sim="otp" type="button"><span class="dot" style="background:var(--green)"></span>Phone Link OTP</button>
+        <button class="sim-btn" data-sim="wifi" type="button"><span class="dot" style="background:var(--amber)"></span>Wi-Fi Drop</button>
+        <button class="sim-btn" data-sim="swatch" type="button"><span class="dot" style="background:#38bdf8"></span>Copy #38BDF8</button>
+        <button class="sim-btn" data-sim="tuck" type="button"><span class="dot" style="background:var(--ink-muted)"></span>10s Slim Line</button>
+        <button class="sim-btn" data-sim="surface" id="surfaceBtn" type="button">Surface: Obsidian</button>
+      </div>
+    </section>
+
+    <!-- REAL LOOM VIDEO DEMO -->
+    <section id="demo" class="section">
+      <div class="sec-head">
+        <h2>Watch Kuro run live on Windows 11.</h2>
+        <p>Unedited 100-second desktop walkthrough: media morphing, Storage Radar selecting files in Explorer, Smart Window Layouts, Antigravity replies, Phone Link OTP capture, and live battery/Wi-Fi pulses. <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3" target="_blank" rel="noopener" style="color:var(--accent); text-decoration:underline;">Watch on Loom</a></p>
+      </div>
+      <div class="loom-frame">
+        <iframe
+          src="https://www.loom.com/embed/3be26791e2c74ebe9a393c5a0c7344c3?hide_owner=true&hide_share=true&hide_title=true&hideEmbedTopBar=true"
+          allowfullscreen
+          loading="lazy"
+          title="Kuro Windows 11 Live Demo">
+        </iframe>
+      </div>
+    </section>
+
+    <!-- REAL CAPTURED SCREENSHOTS STAGE -->
+    <section id="showcase" class="section">
+      <div class="sec-head">
+        <h2>Built to solve real desktop friction.</h2>
+        <p>Every panel is drawn directly on the GPU with Direct2D 1.1 and DirectWrite. Click a feature to inspect real captures from Windows 11.</p>
+      </div>
+
+      <div class="stage-grid">
+        <div class="stage-nav" id="stageNav" role="tablist">
+          <button class="stage-item active" data-shot="assets/card-home.png" data-title="Home · Media Instrument & Focus Timer" data-desc="Album art via WIC, WASAPI 8-band visualizer, session switcher across Spotify/YouTube/Chrome, and perimeter-glow countdown timer." role="tab" aria-selected="true">
+            <h3>Media Instrument &amp; Focus Timer</h3>
+            <p>Instant SMTC playback, album-art accent tinting, and a countdown timer that stays visible in the bezel.</p>
+          </button>
+          <button class="stage-item" data-shot="assets/card-otp.png" data-title="Actionable Inbox · 1-Click OTP Capture" data-desc="Phone Link and Windows alerts expand to show the full message with automatic OTP extraction, URL open, and 15m snooze." role="tab" aria-selected="false">
+            <h3>Actionable OTP Inbox</h3>
+            <p>Click any toast or inbox message to read it in full, copy 2FA codes in one click, or snooze for 15 minutes.</p>
+          </button>
+          <button class="stage-item" data-shot="assets/card-health.png" data-title="PC Health Explainer · Hardware Arc Dials" data-desc="Plain-English diagnosis of why your PC feels slow, semicircular CPU/RAM/C: dials, and 1-click End on top memory hogs." role="tab" aria-selected="false">
+            <h3>PC Health Explainer</h3>
+            <p>Diagnoses CPU/RAM/disk pressure in plain English and lets you end runaway apps right from the notch.</p>
+          </button>
+          <button class="stage-item" data-shot="assets/card-storage.png" data-title="Storage Radar · Large Files &amp; Duplicates" data-desc="Surfaces heavyweight folders, files over 20 MB, and hash-verified duplicates. One click highlights the exact file in Explorer." role="tab" aria-selected="false">
+            <h3>Storage Radar</h3>
+            <p>Finds where your gigabytes disappeared — heavy folders, 20 MB+ files, and true byte-hashed duplicates.</p>
+          </button>
+          <button class="stage-item" data-shot="assets/card-behind.png" data-title="Behind My Back · Transparent Activity Timeline" data-desc="Real Windows registry &amp; socket audit: recent Mic &amp; Camera access, active TCP network talkers, Startup apps, and wake locks." role="tab" aria-selected="false">
+            <h3>Behind My Back</h3>
+            <p>See which apps touched your mic or camera, who is talking on the network, what starts at boot, and what blocks sleep.</p>
+          </button>
+          <button class="stage-item" data-shot="assets/card-work.png" data-title="Smart Window Layouts &amp; Workspace Memory" data-desc="Snap open windows into 50/50, 65/35, Focus 75%, Tri-Pane, or 2x2 grids — or save and restore full desktop arrangements." role="tab" aria-selected="false">
+            <h3>Smart Layouts &amp; Workspaces</h3>
+            <p>One-click window tiling on any monitor plus saved workspace presets and live local dev server controls.</p>
+          </button>
+        </div>
+
+        <div class="stage-viewport">
+          <img id="stageImg" src="assets/card-home.png" alt="Kuro running on Windows 11 desktop" />
+          <div class="stage-caption">
+            <div><strong id="stageTitle">Home · Media Instrument &amp; Focus Timer</strong> — <span id="stageDesc">Album art via WIC, WASAPI 8-band visualizer, session switcher across Spotify/YouTube/Chrome, and perimeter-glow countdown timer.</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BENCHMARK + LIVING PULSES -->
+    <section id="pulses" class="section">
+      <div class="sec-head">
+        <h2>Zero browser engine. Alive when it matters.</h2>
+        <p>Most Windows notches embed Chromium or WebView2 and burn half a gigabyte sitting idle. Kuro draws natively via Direct2D + DirectComposition and wakes only on real OS events.</p>
+      </div>
+
+      <div class="bench-grid">
+        <div class="bars-box">
+          <div class="metric-row">
+            <div class="metric-top"><span>Kuro Native (Rust + Direct2D)</span><span class="mono" style="color:var(--green)">2.08 MB exe · 45 MB RAM · 0 WebView2</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:8%; background:var(--green)"></div></div>
+          </div>
+          <div class="metric-row">
+            <div class="metric-top"><span>Typical Tauri / WebView2 Notch</span><span class="mono" style="color:var(--amber)">5–15 MB · 220–580 MB RAM · 6 procs</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:62%; background:var(--amber)"></div></div>
+          </div>
+          <div class="metric-row">
+            <div class="metric-top"><span>Typical Electron Desktop Dock</span><span class="mono" style="color:var(--red)">140 MB · 450–700 MB RAM · 7 procs</span></div>
+            <div class="bar-track"><div class="bar-fill" style="width:94%; background:var(--red)"></div></div>
+          </div>
+          <p style="font-size:13px; color:var(--ink-muted); padding-top:6px;">
+            OS-level click-through via <code class="mono" style="color:var(--ink)">SetWindowRgn</code> means Chrome tabs below the bezel stay 100% clickable, and idle CPU drops to <span class="mono" style="color:var(--ink)">0.0%</span> when settled.
+          </p>
+        </div>
+
+        <div class="pulse-list">
+          <div class="pulse-chip">
+            <strong>Real-time Wi-Fi Signal Tiers</strong>
+            <span>Native Win32 WLAN API pulses at &lt;80%, &lt;50%, &lt;20%, disconnect, and back online.</span>
+          </div>
+          <div class="pulse-chip">
+            <strong>Now Playing &amp; Tucked Beat</strong>
+            <span>3.8s album-art bloom on track start, plus live WASAPI micro-bars inside the 7px slim line.</span>
+          </div>
+          <div class="pulse-chip">
+            <strong>Clipboard Easter Eggs</strong>
+            <span>Instant capture toast with live #HEX color swatches, file types (PDF/ZIP/Rust), JWT &amp; JSON badges.</span>
+          </div>
+          <div class="pulse-chip">
+            <strong>Chrome, CPU &amp; RAM Surges</strong>
+            <span>Hysteresis-gated culprit alerts with 1-click End and Mic/Camera instant privacy flashes.</span>
+          </div>
+          <div class="pulse-chip">
+            <strong>AI Agent Prompts &amp; Quotas</strong>
+            <span>Live Antigravity question/reply alerts plus server-synced 5h/7d usage rings and reset pulses.</span>
+          </div>
+          <div class="pulse-chip">
+            <strong>Power, USB &amp; Downloads</strong>
+            <span>Charger plug/unplug, low battery &amp; BT &lt;20%, device hotplug, and finished Downloads reveal.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- INSTALL & SHORTCUTS -->
+    <section id="install" class="section">
+      <div class="sec-head">
+        <h2>Install in five seconds.</h2>
+        <p>Run as a proper installed Windows app with Start Menu &amp; auto-start, or drop the standalone 2 MB binary anywhere.</p>
+      </div>
+
+      <div class="install-grid">
+        <div class="install-panel">
+          <h3>Option A — Installed Windows App</h3>
+          <p>Installs <code class="mono">Kuro.exe</code> into <code class="mono">%LOCALAPPDATA%\Programs\Kuro</code>, creates a Start Menu shortcut, enables Run on Startup, and registers a clean Add/Remove Programs uninstaller.</p>
+          <div class="cmd-block">
+            <code class="mono" id="installCmd2">irm https://raw.githubusercontent.com/ProbotisOP/kuro/main/install.ps1 | iex</code>
+            <button class="copy-btn" id="copyInstallBtn2" type="button">Copy</button>
+          </div>
+          <h3 style="margin-top:10px;">Option B — Portable Standalone .exe</h3>
+          <p>Download <code class="mono">Kuro.exe</code> (2.08 MB) and double-click. Toggle <strong>Startup: ON</strong> inside Settings or the tray menu whenever you want it to boot with Windows.</p>
+          <div>
+            <a class="btn-primary" style="padding:12px 22px; font-size:14px;" href="https://github.com/ProbotisOP/kuro/releases/latest/download/Kuro.exe">Download Kuro.exe</a>
+          </div>
+        </div>
+
+        <div class="install-panel">
+          <h3>Keyboard &amp; Mouse Controls</h3>
+          <div class="kbd-list">
+            <div class="kbd-row"><span>Toggle Command Deck anywhere</span><kbd>Ctrl + Alt + Space</kbd></div>
+            <div class="kbd-row"><span>Approve pending AI agent tool</span><kbd>Ctrl + Alt + Y</kbd></div>
+            <div class="kbd-row"><span>Deny pending AI agent tool</span><kbd>Ctrl + Alt + N</kbd></div>
+            <div class="kbd-row"><span>Collapse open panel</span><kbd>Esc</kbd></div>
+            <div class="kbd-row"><span>Zoom open from tucked 5px line</span><kbd>Hover top bezel</kbd></div>
+            <div class="kbd-row"><span>Switch Obsidian / Liquid Glass / Startup</span><kbd>Right-click Tray</kbd></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap foot-flex">
+      <div>
+        <div class="brand" style="margin-bottom:8px;">
+          <span class="brand-mark">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <rect x="2" y="3" width="12" height="5" rx="2.5" fill="#f4f6fb"/>
+              <rect x="5" y="10" width="6" height="2.4" rx="1.2" fill="#38bdf8"/>
+            </svg>
+          </span>
+          Kuro
+        </div>
+        <p class="foot-note">Open-source (MIT) native Rust utility crafted for Windows 11 by <strong>ProbotisOP</strong>. No accounts, no telemetry, no browser runtime.</p>
+      </div>
+
+      <div class="creator-links">
+        <a class="social-btn" href="https://github.com/ProbotisOP" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.54 2.87 8.39 6.84 9.75.5.1.68-.22.68-.49v-1.72c-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.3.1-2.72 0 0 .84-.28 2.75 1.05A9.36 9.36 0 0 1 12 6.84c.85 0 1.71.12 2.51.35 1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.46.1 2.72.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9v2.82c0 .27.18.6.69.49A10.26 10.26 0 0 0 22 12.26C22 6.58 17.52 2 12 2Z"/></svg>
+          GitHub · ProbotisOP
+        </a>
+        <a class="social-btn" href="https://x.com/ProbotisOP" target="_blank" rel="noopener">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.244 2H21.5l-7.11 8.13L22.75 22h-6.56l-5.14-6.72L5.17 22H1.91l7.6-8.69L1.5 2h6.72l4.64 6.13L18.244 2Zm-1.15 18h1.8L7.22 3.9H5.29L17.094 20Z"/></svg>
+          X · @ProbotisOP
+        </a>
+        <a class="social-btn coffee" href="https://buymeacoffee.com/ProbotisOP" target="_blank" rel="noopener">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4 6a1 1 0 0 1 1-1h11a4 4 0 0 1 0 8h-1.1A6 6 0 0 1 9 18H8a4 4 0 0 1-4-4V6Zm12 5a2 2 0 1 0 0-4h-1v4h1ZM5 20a1 1 0 0 1 1-1h11a1 1 0 1 1 0 2H6a1 1 0 0 1-1-1Z"/></svg>
+          Buy Me a Coffee · ProbotisOP
+        </a>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const notch = document.getElementById('kuroNotch');
+      const inner = document.getElementById('notchInner');
+      const surfaces = ['obsidian', 'glass', 'light'];
+      let surfaceIdx = 0;
+      let state = 'dormant'; // tucked | dormant | pulse | peek | panel
+      let panelTab = 'home';
+      let playing = true;
+      let pulseTimer = null;
+      let leaveTimer = null;
+      let wifiStep = 0;
+
+      function clockStr() {
+        return new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      }
+
+      function renderNotch() {
+        notch.dataset.state = state;
+        notch.dataset.surface = surfaces[surfaceIdx];
+        if (state !== 'pulse') notch.dataset.tone = '';
+
+        if (state === 'tucked') {
+          inner.innerHTML = `<div class="notch-tucked-bar" title="Hover to zoom open"></div>`;
+          return;
+        }
+        if (state === 'dormant') {
+          inner.innerHTML = `
+            <div class="notch-dormant">
+              <span class="num">${clockStr()}</span>
+              <span style="opacity:.78; font-size:11.5px; max-width:110px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Not Like Us</span>
+              <div class="eq-bars">${'<span></span>'.repeat(5)}</div>
+            </div>`;
+          return;
+        }
+        if (state === 'peek') {
+          inner.innerHTML = `
+            <div class="notch-peek">
+              <div class="peek-top">
+                <span class="num">${clockStr()}</span>
+                <span style="color:var(--green); font-size:11px;">● Live · 45 MB RAM</span>
+                <span class="mono" style="font-size:11px; opacity:.7;">Click to expand</span>
+              </div>
+              <div class="peek-bot">
+                <div class="peek-art">
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6Z"/></svg>
+                </div>
+                <div class="peek-meta">
+                  <div class="peek-track">Not Like Us</div>
+                  <div class="peek-artist">Kendrick Lamar · YouTube Music</div>
+                </div>
+                <div class="peek-ctrl">
+                  <button class="peek-play" id="simPlayBtn" aria-label="Toggle playback">
+                    ${playing
+                      ? '<svg width="12" height="12" viewBox="0 0 16 16" fill="#050608"><rect x="3" y="2" width="3.5" height="12" rx="1"/><rect x="9.5" y="2" width="3.5" height="12" rx="1"/></svg>'
+                      : '<svg width="12" height="12" viewBox="0 0 16 16" fill="#050608"><path d="M4 2.5 13 8l-9 5.5V2.5Z"/></svg>'}
+                  </button>
+                </div>
+              </div>
+            </div>`;
+          const pb = document.getElementById('simPlayBtn');
+          if (pb) pb.addEventListener('click', (e) => { e.stopPropagation(); playing = !playing; renderNotch(); });
+          return;
+        }
+        if (state === 'panel') {
+          const tabs = [
+            ['home', 'Home'], ['health', 'Health'], ['storage', 'Storage'], ['behind', 'Behind Back'], ['work', 'Layouts']
+          ];
+          const bodyHtml = {
+            home: `
+              <div class="p-box">
+                <h4>Now Playing</h4>
+                <div style="display:flex; align-items:center; gap:10px;">
+                  <div class="peek-art"><svg width="18" height="18" viewBox="0 0 24 24" fill="#fff"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6Z"/></svg></div>
+                  <div><div style="font-size:13px;font-weight:700;">Not Like Us</div><div style="font-size:11px;opacity:.65;">Kendrick Lamar</div></div>
+                </div>
+                <div class="p-row"><span>Focus Timer</span><span class="mono" style="color:var(--amber)">24:38</span></div>
+              </div>
+              <div class="p-box">
+                <h4>Actionable Inbox (1)</h4>
+                <div style="font-size:11.5px; opacity:.85;">Phone Link · 1000<br/><span style="opacity:.7">Your one-time password is 524070</span></div>
+                <button class="pulse-btn" id="panelCopyOtp" type="button">Copy 524070</button>
+              </div>`,
+            health: `
+              <div class="p-box">
+                <h4>PC Vitals · Healthy</h4>
+                <div class="p-row"><span>CPU Load</span><span class="mono" style="color:var(--accent)">14%</span></div>
+                <div class="p-row"><span>Memory</span><span class="mono" style="color:var(--purple)">14.2 / 32 GB</span></div>
+                <div class="p-row"><span>Kuro Footprint</span><span class="mono" style="color:var(--green)">45 MB · 0 WV2</span></div>
+              </div>
+              <div class="p-box">
+                <h4>Top Memory Consumers</h4>
+                <div class="p-row"><span>chrome (22)</span><span class="mono">2,840 MB</span></div>
+                <div class="p-row"><span>Code (9)</span><span class="mono">920 MB</span></div>
+                <div class="p-row"><span>Kuro (1)</span><span class="mono" style="color:var(--green)">45 MB</span></div>
+              </div>`,
+            storage: `
+              <div class="p-box">
+                <h4>Heavy Folders</h4>
+                <div class="p-row"><span>Downloads</span><span class="mono" style="color:var(--purple)">44.6 GB</span></div>
+                <div class="p-row"><span>Desktop</span><span class="mono">4.2 GB</span></div>
+                <div class="p-row"><span>Documents</span><span class="mono">897 MB</span></div>
+              </div>
+              <div class="p-box">
+                <h4>Duplicates &amp; Large Files</h4>
+                <div class="p-row"><span>Project Hail Mary.mkv</span><span class="mono" style="color:var(--red)">27.6 GB</span></div>
+                <div class="p-row"><span>Fooocus_win64.7z</span><span class="mono" style="color:var(--amber)">1.89 GB</span></div>
+                <div class="p-row"><span>Reclaimable Dupes</span><span class="mono" style="color:var(--green)">640 MB</span></div>
+              </div>`,
+            behind: `
+              <div class="p-box">
+                <h4>Mic &amp; Camera Audit</h4>
+                <div class="p-row"><span><strong style="color:var(--amber)">MIC</strong> Discord</span><span class="mono">4m ago</span></div>
+                <div class="p-row"><span><strong style="color:var(--green)">CAM</strong> Chrome</span><span class="mono">1h ago</span></div>
+                <div class="p-row"><span>Wake Locks</span><span style="color:var(--green)">All clear</span></div>
+              </div>
+              <div class="p-box">
+                <h4>Active Network Talkers</h4>
+                <div class="p-row"><span>chrome</span><span class="mono" style="color:var(--accent)">14 conn</span></div>
+                <div class="p-row"><span>Spotify</span><span class="mono">3 conn</span></div>
+                <div class="p-row"><span>Startup Apps</span><span class="mono">7 active</span></div>
+              </div>`,
+            work: `
+              <div class="p-box">
+                <h4>Smart Window Layouts</h4>
+                <div class="p-row"><span>Split 50/50</span><span class="mono" style="color:var(--accent)">1-click</span></div>
+                <div class="p-row"><span>Code 65/35</span><span class="mono" style="color:var(--accent)">1-click</span></div>
+                <div class="p-row"><span>Tri-Pane / 2×2 Grid</span><span class="mono" style="color:var(--accent)">1-click</span></div>
+              </div>
+              <div class="p-box">
+                <h4>Local Dev Servers</h4>
+                <div class="p-row"><span class="mono">:5173 vite</span><span style="color:var(--accent)">Open</span></div>
+                <div class="p-row"><span class="mono">:3000 node</span><span style="color:var(--accent)">Open</span></div>
+                <div class="p-row"><span class="mono">:47821 kuro</span><span style="color:var(--green)">Bearer Auth</span></div>
+              </div>`
+          }[panelTab];
+
+          inner.innerHTML = `
+            <div class="notch-panel">
+              <div class="panel-bar">
+                <span class="num" style="font-size:12px;font-weight:700;">${clockStr()}</span>
+                <div class="panel-tabs">
+                  ${tabs.map(([id, lbl]) => `<button class="panel-tab ${panelTab === id ? 'active' : ''}" data-ptab="${id}" type="button">${lbl}</button>`).join('')}
+                </div>
+                <button id="panelCloseBtn" style="font-size:13px;opacity:.7;padding:2px 8px;" aria-label="Close panel">✕</button>
+              </div>
+              <div class="panel-body">${bodyHtml}</div>
+            </div>`;
+
+          inner.querySelectorAll('[data-ptab]').forEach((b) => {
+            b.addEventListener('click', (e) => { e.stopPropagation(); panelTab = b.dataset.ptab; renderNotch(); });
+          });
+          const cb = document.getElementById('panelCloseBtn');
+          if (cb) cb.addEventListener('click', (e) => { e.stopPropagation(); state = 'dormant'; renderNotch(); });
+          const ob = document.getElementById('panelCopyOtp');
+          if (ob) ob.addEventListener('click', (e) => {
+            e.stopPropagation();
+            navigator.clipboard?.writeText('524070');
+            ob.textContent = 'Copied 524070';
+          });
+        }
+      }
+
+      function showPulse(tone, badge, badgeBg, badgeCol, title, sub, btnLabel, onBtn) {
+        clearTimeout(pulseTimer);
+        state = 'pulse';
+        notch.dataset.state = 'pulse';
+        notch.dataset.tone = tone;
+        inner.innerHTML = `
+          <div class="notch-pulse">
+            <span class="pulse-badge" style="background:${badgeBg};color:${badgeCol}">${badge}</span>
+            <div class="pulse-copy">
+              <div class="pulse-title">${title}</div>
+              <div class="pulse-sub">${sub}</div>
+            </div>
+            ${btnLabel ? `<button class="pulse-btn" id="livePulseAction" type="button">${btnLabel}</button>` : ''}
+          </div>`;
+        if (btnLabel && onBtn) {
+          const btn = document.getElementById('livePulseAction');
+          if (btn) btn.addEventListener('click', (e) => { e.stopPropagation(); onBtn(btn); });
+        }
+        pulseTimer = setTimeout(() => {
+          if (state === 'pulse') { state = 'dormant'; renderNotch(); }
+        }, 4200);
+      }
+
+      notch.addEventListener('mouseenter', () => {
+        clearTimeout(leaveTimer);
+        if (state === 'tucked' || state === 'dormant') {
+          state = 'peek';
+          renderNotch();
+        }
+      });
+      notch.addEventListener('mouseleave', () => {
+        if (state === 'peek') {
+          leaveTimer = setTimeout(() => { if (state === 'peek') { state = 'dormant'; renderNotch(); } }, 260);
+        }
+      });
+      notch.addEventListener('click', () => {
+        if (state !== 'panel') {
+          clearTimeout(pulseTimer);
+          state = 'panel';
+          renderNotch();
+        }
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && state === 'panel') { state = 'dormant'; renderNotch(); }
+      });
+
+      document.querySelectorAll('[data-sim]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const kind = btn.dataset.sim;
+          if (kind === 'music') {
+            showPulse('blue', 'PLAYING', 'rgba(56,189,248,.22)', '#38bdf8', 'Not Like Us · Kendrick Lamar', 'Now Playing · YouTube Music (3.8s bloom)', null, null);
+          } else if (kind === 'otp') {
+            showPulse('green', 'OTP', 'rgba(52,211,153,.22)', '#34d399', 'Phone Link · Verification Code', 'Your one-time password is 524070', 'Copy 524070', (el) => {
+              navigator.clipboard?.writeText('524070');
+              el.textContent = 'Copied!';
+            });
+          } else if (kind === 'wifi') {
+            const steps = [
+              ['blue', '78%', 'Dipped below 80% on Home-5G'],
+              ['amber', '44%', 'Weak signal — dropped below 50%'],
+              ['red', '16%', 'Critical Wi-Fi — dropped below 20%']
+            ];
+            const [tone, pct, desc] = steps[wifiStep % steps.length];
+            wifiStep++;
+            const col = tone === 'red' ? '#f87171' : tone === 'amber' ? '#fbbf24' : '#38bdf8';
+            showPulse(tone, 'WI-FI', 'rgba(255,255,255,.10)', col, `Wi-Fi Signal · ${pct}`, desc, null, null);
+          } else if (kind === 'swatch') {
+            showPulse('blue', '#38BDF8', '#38bdf8', '#050608', 'Color #38BDF8 swatched', 'Captured by Kuro Clipboard Easter Egg', null, null);
+          } else if (kind === 'tuck') {
+            clearTimeout(pulseTimer);
+            state = 'tucked';
+            renderNotch();
+          } else if (kind === 'surface') {
+            surfaceIdx = (surfaceIdx + 1) % surfaces.length;
+            const names = ['Obsidian', 'Liquid Glass', 'Porcelain Light'];
+            btn.textContent = `Surface: ${names[surfaceIdx]}`;
+            renderNotch();
+          }
+        });
+      });
+
+      // Screenshot showcase switcher
+      const stageImg = document.getElementById('stageImg');
+      const stageTitle = document.getElementById('stageTitle');
+      const stageDesc = document.getElementById('stageDesc');
+      document.querySelectorAll('#stageNav .stage-item').forEach((item) => {
+        item.addEventListener('click', () => {
+          document.querySelectorAll('#stageNav .stage-item').forEach((i) => {
+            i.classList.remove('active');
+            i.setAttribute('aria-selected', 'false');
+          });
+          item.classList.add('active');
+          item.setAttribute('aria-selected', 'true');
+          stageImg.src = item.dataset.shot;
+          stageTitle.textContent = item.dataset.title;
+          stageDesc.textContent = item.dataset.desc;
+        });
+      });
+
+      // Copy install one-liner
+      function wireCopy(btnId, codeId) {
+        const b = document.getElementById(btnId);
+        const c = document.getElementById(codeId);
+        if (!b || !c) return;
+        b.addEventListener('click', () => {
+          navigator.clipboard?.writeText(c.textContent.trim());
+          const prev = b.textContent;
+          b.textContent = 'Copied!';
+          setTimeout(() => { b.textContent = prev; }, 1600);
+        });
+      }
+      wireCopy('copyInstallBtn', 'installCmd');
+      wireCopy('copyInstallBtn2', 'installCmd2');
+
+      renderNotch();
+    })();
+  </script>
+</body>
+</html>
