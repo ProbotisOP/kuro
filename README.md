@@ -5,10 +5,9 @@
   <p><strong>A 2 MB pure-Rust Dynamic Notch &amp; Living Command Deck for Windows 11.</strong><br/>Direct2D 1.1 + DirectComposition + DirectWrite. Zero WebView2. Zero Electron. ~44 MB RAM.</p>
 
   <p>
-    <a href="https://probotisop.github.io/kuro/#trailer"><img src="https://img.shields.io/badge/Launch_Trailer-Watch_Film_(38s)-16a34a?style=flat-square" alt="Launch Trailer" /></a>
+    <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3"><img src="https://img.shields.io/badge/Watch_Demo-Real_Windows_11_(100s)-16a34a?style=flat-square" alt="Loom Demo" /></a>
     <a href="https://probotisop.github.io/kuro/"><img src="https://img.shields.io/badge/Website-probotisop.github.io%2Fkuro-0b0c10?style=flat-square" alt="Website" /></a>
-    <a href="https://github.com/ProbotisOP/kuro/releases/latest"><img src="https://img.shields.io/badge/Download-Kuro.exe_(2_MB)-2563eb?style=flat-square" alt="Download" /></a>
-    <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3"><img src="https://img.shields.io/badge/Real_Demo-Loom_(100s)-6366f1?style=flat-square" alt="Loom Demo" /></a>
+    <a href="https://github.com/ProbotisOP/kuro/releases/latest"><img src="https://img.shields.io/badge/Download-Kuro.exe_(2.2_MB)-2563eb?style=flat-square" alt="Download" /></a>
     <img src="https://img.shields.io/badge/Engine-Pure_Rust_%2B_Direct2D-f97316?style=flat-square" alt="Pure Rust" />
     <img src="https://img.shields.io/badge/WebView2-0_Processes-34d399?style=flat-square" alt="Zero WebView2" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6c7280?style=flat-square" alt="MIT License" /></a>
@@ -16,13 +15,12 @@
 
   <br/>
 
-  <a href="https://probotisop.github.io/kuro/#trailer">
-    <img src="docs/assets/kuro-trailer-poster.jpg" alt="Watch Kuro Official Launch Trailer" width="100%" />
+  <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3">
+    <img src="docs/assets/readme-hero.jpg" alt="Watch Kuro Real Windows 11 Demo on Loom" width="100%" />
   </a>
   <p>
-    <strong>▶ <a href="https://probotisop.github.io/kuro/#trailer">Watch the Official Launch Trailer (with sound)</a></strong> ·
-    <a href="docs/assets/kuro-trailer.mp4">Direct MP4</a> ·
-    <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3">Unedited Windows 11 Loom Demo →</a>
+    <strong>▶ <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3">Watch the Real Windows 11 Demo on Loom (100s unedited)</a></strong> ·
+    <a href="https://probotisop.github.io/kuro/">Live Interactive Website →</a>
   </p>
 </div>
 
