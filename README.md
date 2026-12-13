@@ -24,8 +24,6 @@
     <a href="docs/assets/kuro-trailer.mp4">Direct MP4</a> ·
     <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3">Unedited Windows 11 Loom Demo →</a>
   </p>
-
-  <img src="docs/assets/readme-hero.jpg" alt="Kuro — Pure Rust Dynamic Notch for Windows 11" width="100%" />
 </div>
 
 ---
