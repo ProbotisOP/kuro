@@ -25,7 +25,7 @@ use pulse::{AmbientMood, PulseAction, PulseAlert, PulseSeverity, PulseUpdate};
 use radar::{BehindBackReport, StorageRadarReport};
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use system::{
@@ -92,6 +92,12 @@ const MENU_TOGGLE_PULSES: usize = 1013;
 const MENU_TOGGLE_STARTUP: usize = 1014;
 const MENU_QUIT: usize = 1099;
 
+static CURSOR_X: AtomicI32 = AtomicI32::new(-1000);
+static CURSOR_Y: AtomicI32 = AtomicI32::new(-1000);
+static CURSOR_LBTN: AtomicBool = AtomicBool::new(false);
+static CURSOR_DIRTY: AtomicBool = AtomicBool::new(false);
+static CURSOR_WAKE_PENDING: AtomicBool = AtomicBool::new(false);
+
 enum BgMsg {
     Media(MediaSnapshot),
     Spectrum([f32; 8]),
@@ -142,6 +148,7 @@ struct Runtime {
     last_audio_default: String,
     clock_ticks: u32,
     anim_active: bool,
+    anim_interval_ms: u32,
     last_frame: Instant,
     dirty: bool,
 }
@@ -195,25 +202,32 @@ impl Runtime {
             self.win.set_hit_rect(0, 0, 0, 0);
             return;
         }
-        let r = self.ui.pill_rect();
-        let pad_x = if self.ui.mode == ShellMode::Dormant { 0 } else { 16 };
-        let pad_y = if self.ui.mode == ShellMode::Dormant { 0 } else { 14 };
+        // Use target_dims so SetWindowRgn only fires once per state change (zero DWM clip stutter during spring animation!)
+        let (tw, th, ty, _) = self.ui.target_dims();
+        let tx = (CANVAS_W - tw) * 0.5;
+        let pad_x = if self.ui.mode == ShellMode::Dormant { 0 } else { 14 };
+        let pad_y = if self.ui.mode == ShellMode::Dormant { 0 } else { 12 };
         self.win.set_hit_rect(
-            (r.x as i32 - pad_x).max(0),
-            (r.y as i32).max(0),
-            r.w.round() as i32 + pad_x * 2,
-            r.h.round() as i32 + pad_y,
+            (tx as i32 - pad_x).max(0),
+            (ty as i32).max(0),
+            tw.round() as i32 + pad_x * 2,
+            th.round() as i32 + pad_y,
         );
     }
 
-    fn ensure_anim(&mut self) {
-        if !self.anim_active {
+    fn set_anim_rate(&mut self, interval_ms: u32) {
+        if !self.anim_active || self.anim_interval_ms != interval_ms {
             self.anim_active = true;
+            self.anim_interval_ms = interval_ms;
             self.last_frame = Instant::now();
             unsafe {
-                let _ = SetTimer(self.hwnd, TIMER_ANIM, 12, None);
+                let _ = SetTimer(self.hwnd, TIMER_ANIM, interval_ms, None);
             }
         }
+    }
+
+    fn ensure_anim(&mut self) {
+        self.set_anim_rate(8);
     }
 
     fn stop_anim_if_idle(&mut self) {
@@ -223,9 +237,8 @@ impl Runtime {
             .tuck_anim_start
             .map(|t| now.saturating_duration_since(t) < Duration::from_millis(750))
             .unwrap_or(false);
-        let needs_anim = self.ui.media.is_playing
+        let fast_anim = self.ui.media.is_playing
             || tuck_anim
-            || (self.ui.is_tucked() && self.ui.ambient_mood != AmbientMood::Calm)
             || self.ui.hover_since.is_some()
             || self.ui.leave_since.is_some()
             || self.ui.hud_until.map(|t| t > now).unwrap_or(false)
@@ -234,8 +247,18 @@ impl Runtime {
             || self.ui.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
             || self.ui.music_toast.map(|t| t > now).unwrap_or(false)
             || self.ui.feedback_msg.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
-        if !needs_anim && self.anim_active {
+        if fast_anim {
+            self.set_anim_rate(8);
+            return;
+        }
+        // Keep the tucked idle hairline gently alive at low-CPU 30fps breathing
+        if self.ui.is_tucked() {
+            self.set_anim_rate(33);
+            return;
+        }
+        if self.anim_active {
             self.anim_active = false;
+            self.anim_interval_ms = 0;
             unsafe {
                 let _ = KillTimer(self.hwnd, TIMER_ANIM);
             }
@@ -844,18 +867,29 @@ impl Runtime {
         while let Ok(msg) = self.bg_rx.try_recv() {
             match msg {
                 BgMsg::Media(m) => {
-                    let started_playing = m.is_playing && !self.ui.media.is_playing;
+                    let was_playing = self.ui.media.is_playing;
+                    let started_playing = m.is_playing && !was_playing;
+                    let stopped_playing = !m.is_playing && was_playing;
                     let track_changed =
                         m.is_playing && !m.title.is_empty() && m.title != self.ui.media.title;
                     if !m.is_playing {
                         self.ui.music_toast = None;
-                    } else if (started_playing || track_changed)
-                        && self.ui.mode == ShellMode::Dormant
-                        && self.ui.prefs.live_pulses
-                    {
-                        self.ui.music_toast =
-                            Some(Instant::now() + Duration::from_millis(3800));
-                        self.ensure_anim();
+                        if stopped_playing {
+                            // Start fresh 10s idle timer after music pauses/stops
+                            self.ui.last_interaction = Instant::now();
+                        }
+                    } else {
+                        // Never stay tucked while music is playing
+                        self.ui.retracted = false;
+                        self.ui.tuck_anim_start = None;
+                        if (started_playing || track_changed)
+                            && self.ui.mode == ShellMode::Dormant
+                            && self.ui.prefs.live_pulses
+                        {
+                            self.ui.music_toast =
+                                Some(Instant::now() + Duration::from_millis(3800));
+                            self.ensure_anim();
+                        }
                     }
                     self.ui.media = m;
                     self.dirty = true;
@@ -1028,60 +1062,83 @@ impl Runtime {
                 BgMsg::ForceCollapse => {
                     self.set_mode(ShellMode::Dormant);
                 }
-                BgMsg::CursorFromHook { x, y, lbutton_down } => {
-                    let mut wr = RECT::default();
-                    if unsafe { GetWindowRect(self.hwnd, &mut wr).is_ok() } {
-                        let scale = self.renderer.dpi_scale.max(0.5);
-                        let lx = (x - wr.left) as f32 / scale;
-                        let ly = (y - wr.top) as f32 / scale;
-                        self.ui.hover_x = lx;
-                        self.ui.hover_y = ly;
-                        let inside = self.ui.pill_rect().contains(lx, ly);
-                        // While a live actionable banner (Download Reveal, OTP toast, Clip toast, Pulse) is up,
-                        // do NOT auto-expand into Peek on hover — keep it rock-steady solely for its action button!
-                        let now = Instant::now();
-                        let banner_active = self.ui.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
-                            || self.ui.toast_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
-                            || self.ui.clip_toast.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
-                        if inside {
-                            self.ui.cursor_inside = true;
-                            self.ui.leave_since = None;
-                            if self.ui.mode != ShellMode::Dormant {
-                                self.ui.touch_interaction();
-                            }
-                            if self.ui.prefs.hover_to_peek
-                                && self.ui.mode == ShellMode::Dormant
-                                && !banner_active
-                                && self.ui.hover_since.is_none()
-                            {
-                                self.ui.hover_since = Some(now);
-                                self.ensure_anim();
-                            }
-                        } else {
-                            if self.ui.cursor_inside {
-                                self.ui.cursor_inside = false;
-                                self.ui.hover_since = None;
-                                if self.ui.mode != ShellMode::Dormant && self.ui.focus == FocusInput::None {
-                                    self.ui.leave_since = Some(Instant::now());
-                                    self.ensure_anim();
-                                }
-                            }
-                            if lbutton_down && self.ui.mode != ShellMode::Dormant && self.ui.active_slider.is_none() {
-                                self.set_mode(ShellMode::Dormant);
-                            }
-                        }
+                BgMsg::CursorFromHook { .. } => {}
+            }
+        }
+        // Coalesced zero-starvation cursor processing (reads latest atomic mouse coordinates once per wake)
+        CURSOR_WAKE_PENDING.store(false, Ordering::Release);
+        if CURSOR_DIRTY.swap(false, Ordering::AcqRel) {
+            let x = CURSOR_X.load(Ordering::Relaxed);
+            let y = CURSOR_Y.load(Ordering::Relaxed);
+            let lbutton_down = CURSOR_LBTN.load(Ordering::Relaxed);
+            self.process_cursor_screen(x, y, lbutton_down);
+        }
+    }
+
+    fn process_cursor_screen(&mut self, x: i32, y: i32, lbutton_down: bool) {
+        let mut wr = RECT::default();
+        if unsafe { GetWindowRect(self.hwnd, &mut wr).is_ok() } {
+            let scale = self.renderer.dpi_scale.max(0.5);
+            let lx = (x - wr.left) as f32 / scale;
+            let ly = (y - wr.top) as f32 / scale;
+            self.ui.hover_x = lx;
+            self.ui.hover_y = ly;
+            let pill = self.ui.pill_rect();
+            // Forgiving top-bezel hover zone when tucked so brushing the top hairline wakes effortlessly
+            let hover_rect = if self.ui.is_tucked() {
+                RectF::new(pill.x - 16.0, 0.0, pill.w + 32.0, 14.0)
+            } else {
+                pill
+            };
+            let inside = hover_rect.contains(lx, ly);
+            // While a live actionable banner (Download Reveal, OTP toast, Clip toast, Pulse) is up,
+            // do NOT auto-expand into Peek on hover — keep it rock-steady solely for its action button!
+            let now = Instant::now();
+            let banner_active = self.ui.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
+                || self.ui.toast_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
+                || self.ui.clip_toast.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
+            if inside {
+                self.ui.cursor_inside = true;
+                self.ui.leave_since = None;
+                if self.ui.mode != ShellMode::Dormant {
+                    self.ui.touch_interaction();
+                }
+                if self.ui.prefs.hover_to_peek
+                    && self.ui.mode == ShellMode::Dormant
+                    && !banner_active
+                    && self.ui.hover_since.is_none()
+                {
+                    self.ui.hover_since = Some(now);
+                    self.ensure_anim();
+                }
+            } else {
+                if self.ui.cursor_inside {
+                    self.ui.cursor_inside = false;
+                    self.ui.hover_since = None;
+                    if self.ui.mode != ShellMode::Dormant && self.ui.focus == FocusInput::None {
+                        self.ui.leave_since = Some(Instant::now());
+                        self.ensure_anim();
                     }
+                }
+                if lbutton_down && self.ui.mode != ShellMode::Dormant && self.ui.active_slider.is_none() {
+                    self.set_mode(ShellMode::Dormant);
                 }
             }
         }
     }
 
     fn tick_anim(&mut self) {
+        if CURSOR_DIRTY.swap(false, Ordering::AcqRel) {
+            let x = CURSOR_X.load(Ordering::Relaxed);
+            let y = CURSOR_Y.load(Ordering::Relaxed);
+            let lbutton_down = CURSOR_LBTN.load(Ordering::Relaxed);
+            self.process_cursor_screen(x, y, lbutton_down);
+        }
         let now = Instant::now();
-        let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.033);
+        let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.045);
         self.last_frame = now;
 
-        // Zoom-style hover activation: 130ms dwell opens Peek smoothly (suppressed while actionable banners are active)
+        // Snappy Zoom-style hover activation: 40ms dwell opens Peek instantaneously (suppressed on actionable banners)
         let banner_active = self.ui.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
             || self.ui.toast_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
             || self.ui.clip_toast.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
@@ -1092,14 +1149,14 @@ impl Runtime {
             if self.ui.prefs.hover_to_peek
                 && self.ui.mode == ShellMode::Dormant
                 && !banner_active
-                && now.duration_since(hs) >= Duration::from_millis(130)
+                && now.duration_since(hs) >= Duration::from_millis(40)
             {
                 self.ui.hover_since = None;
                 self.set_mode(ShellMode::Peek);
             }
         }
         if let Some(ls) = self.ui.leave_since {
-            let dwell = if self.ui.mode == ShellMode::Peek { 260 } else { 420 };
+            let dwell = if self.ui.mode == ShellMode::Peek { 180 } else { 300 };
             if self.ui.focus == FocusInput::None
                 && self.ui.active_slider.is_none()
                 && now.duration_since(ls) >= Duration::from_millis(dwell)
@@ -1109,10 +1166,11 @@ impl Runtime {
             }
         }
 
-        // Auto-tuck into slim line after 10 seconds of no interaction
+        // Auto-tuck into living slim line after 10 seconds idle (NEVER hide while music is playing!)
         if self.ui.prefs.auto_retract_10s
             && self.ui.mode == ShellMode::Dormant
             && !self.ui.retracted
+            && !self.ui.media.is_playing
             && !self.ui.cursor_inside
             && self.ui.toast_banner.is_none()
             && self.ui.clip_toast.is_none()
@@ -1167,14 +1225,18 @@ impl Runtime {
             self.dirty = true;
         }
 
-        if self.ui.is_tucked() && self.ui.ambient_mood != AmbientMood::Calm {
-            let speed = if self.ui.ambient_mood == AmbientMood::Critical { 5.2 } else { 2.4 };
+        if self.ui.is_tucked() {
+            let speed = match self.ui.ambient_mood {
+                AmbientMood::Critical => 5.2,
+                AmbientMood::Warn | AmbientMood::Active => 2.4,
+                _ => 1.35, // Calm living heartbeat + ~4.6s comet shimmer
+            };
             self.ui.breath_phase = (self.ui.breath_phase + dt * speed) % std::f32::consts::TAU;
         }
 
         let moving = self.ui.step_springs(dt);
         let tuck_glow = self.ui.tuck_anim_start.is_some();
-        let breathing = self.ui.is_tucked() && self.ui.ambient_mood != AmbientMood::Calm;
+        let breathing = self.ui.is_tucked();
         if moving || self.dirty || tuck_glow || breathing || self.ui.media.is_playing {
             self.render_now();
         }
@@ -1292,6 +1354,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         let should_retract = rt.ui.prefs.auto_retract_10s
                             && rt.ui.mode == ShellMode::Dormant
                             && !rt.ui.retracted
+                            && !rt.ui.media.is_playing
                             && !rt.ui.cursor_inside
                             && rt.ui.toast_banner.is_none()
                             && rt.ui.clip_toast.is_none()
@@ -1334,7 +1397,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     if let Some((rect, kind)) = rt.ui.active_slider {
                         rt.apply_slider(rect, kind, lx);
                     }
-                    rt.render_now();
+                    // Never block WM_MOUSEMOVE on synchronous DXGI Present(); coalesce on TIMER_ANIM
+                    rt.dirty = true;
+                    rt.ensure_anim();
                 }
             });
             LRESULT(0)
@@ -1765,15 +1830,21 @@ pub fn run() {
                             } else {
                                 win_h.set_click_through(false);
                             }
-                            send_bg(
-                                &tx,
-                                hwnd_raw,
-                                BgMsg::CursorFromHook {
-                                    x,
-                                    y,
-                                    lbutton_down,
-                                },
-                            );
+                            // Coalesce high-frequency mouse moves via atomics so WM_APP_WAKE never starves TIMER_ANIM
+                            CURSOR_X.store(x, Ordering::Relaxed);
+                            CURSOR_Y.store(y, Ordering::Relaxed);
+                            CURSOR_LBTN.store(lbutton_down, Ordering::Relaxed);
+                            CURSOR_DIRTY.store(true, Ordering::Release);
+                            if !CURSOR_WAKE_PENDING.swap(true, Ordering::AcqRel) && hwnd_raw != 0 {
+                                unsafe {
+                                    let _ = PostMessageW(
+                                        HWND(hwnd_raw as *mut _),
+                                        WM_APP_WAKE,
+                                        WPARAM(0),
+                                        LPARAM(0),
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -1902,10 +1973,14 @@ pub fn run() {
         last_audio_default,
         clock_ticks: 0,
         anim_active: false,
+        anim_interval_ms: 0,
         last_frame: Instant::now(),
         dirty: true,
     };
     rt.render_now();
+    if rt.ui.is_tucked() {
+        rt.set_anim_rate(33);
+    }
 
     RT.with(|cell| {
         *cell.borrow_mut() = Some(rt);

@@ -291,8 +291,8 @@ impl Spring {
 
     pub fn step(&mut self, dt: f32) -> bool {
         let dt = dt.clamp(0.001, 0.033);
-        let k = 320.0f32;
-        let d = 35.8f32; // >= 2*sqrt(k) -> critically damped
+        let k = 580.0f32;
+        let d = 48.2f32; // >= 2*sqrt(k) -> snappy critically damped 120Hz settle
         let force = (self.target - self.value) * k - self.vel * d;
         self.vel += force * dt;
         self.value += self.vel * dt;
@@ -614,9 +614,9 @@ impl UiState {
         match style {
             IdleStyle::SlimBar => {
                 if active {
-                    (148.0, 7.0, 0.0, 3.5)
+                    (152.0, 7.0, 0.0, 3.5)
                 } else {
-                    (104.0, 5.0, 0.0, 2.5)
+                    (124.0, 6.0, 0.0, 3.0)
                 }
             }
             IdleStyle::Notch => {
@@ -638,6 +638,7 @@ impl UiState {
 
     pub fn is_tucked(&self) -> bool {
         self.mode == ShellMode::Dormant
+            && !self.media.is_playing
             && (self.prefs.idle_style == IdleStyle::SlimBar
                 || (self.prefs.auto_retract_10s && self.retracted))
     }
@@ -688,6 +689,11 @@ impl UiState {
                 if has_hud {
                     let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
                     return (252.0, 32.0, y, 15.0);
+                }
+                // Never hide/tuck while music is playing: keep the compact Now Playing Dynamic Island visible
+                if self.media.is_playing {
+                    let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
+                    return (304.0, 32.0, y, 15.0);
                 }
                 if self.prefs.auto_retract_10s && self.retracted {
                     return Self::dormant_dims_for(IdleStyle::SlimBar, self.has_live_activity());

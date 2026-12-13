@@ -511,17 +511,71 @@ fn render_dormant(d: &mut D2dRenderer, st: &mut UiState, r: RectF, pal: &Palette
                 d.fill_rrect(RectF::new(bx, by, bw, bh), bw * 0.5, pal.accent.with_alpha(0.75 + 0.25 * lv));
             }
         } else {
-            let breathe = if st.ambient_mood != AmbientMood::Calm || st.has_live_activity() {
-                0.55 + 0.45 * (st.breath_phase.sin() * 0.5 + 0.5)
-            } else {
-                1.0
+            // Living idle hairline: calm organic breathing glow + periodic traveling specular comet + hover magnet
+            let live_col = match st.ambient_mood {
+                AmbientMood::Critical => pal.red,
+                AmbientMood::Warn => pal.amber,
+                AmbientMood::Active => pal.blue,
+                AmbientMood::Good => pal.green,
+                AmbientMood::Calm => {
+                    if !st.agents.approvals.is_empty() {
+                        pal.green
+                    } else if st.timer_remaining_secs().is_some() {
+                        pal.amber
+                    } else if pal.is_light {
+                        Rgba::from_rgb(16, 163, 110, 0.85)
+                    } else {
+                        pal.green
+                    }
+                }
             };
-            let gw = (if st.has_live_activity() || st.ambient_mood != AmbientMood::Calm { 54.0 } else { 36.0 })
-                * (0.88 + 0.12 * breathe);
+            let phase = st.breath_phase;
+            let wave = phase.sin() * 0.5 + 0.5; // 0..1 smooth breath
+            let near_cursor = st.hover_y >= 0.0
+                && st.hover_y <= 22.0
+                && (st.hover_x - (r.x + r.w * 0.5)).abs() <= r.w * 0.72;
+            let boost = if near_cursor { 1.0 } else { 0.0 };
+
+            // Base luminous breathing filament
+            let base_w = (r.w * (0.44 + 0.16 * wave + 0.24 * boost)).min(r.w - 10.0);
+            let base_a = (0.30 + 0.36 * wave + 0.26 * boost).clamp(0.0, 0.95);
             d.fill_rrect(
-                RectF::new(r.x + (r.w - gw) * 0.5, r.y + r.h * 0.5 - 1.1, gw, 2.2),
-                1.1,
-                glint_col.with_alpha(glint_col.a * breathe),
+                RectF::new(
+                    r.x + (r.w - base_w) * 0.5,
+                    r.y + r.h * 0.5 - 1.15,
+                    base_w,
+                    2.3,
+                ),
+                1.15,
+                live_col.with_alpha(base_a),
+            );
+
+            // Periodic silky traveling light comet across the hairline (~every 4.5s)
+            let cycle = (phase / std::f32::consts::TAU).fract();
+            if cycle < 0.36 {
+                let u = cycle / 0.36;
+                let ease = u * u * (3.0 - 2.0 * u);
+                let comet_w = 24.0;
+                let cx = r.x + 8.0 + ease * (r.w - 16.0 - comet_w).max(4.0);
+                let ca = (u * std::f32::consts::PI / 0.36).sin().max(0.0) * 0.78;
+                d.fill_rrect(
+                    RectF::new(cx, r.y + r.h * 0.5 - 1.35, comet_w, 2.7),
+                    1.35,
+                    pal.ink.with_alpha(ca),
+                );
+            }
+
+            // Center micro-heartbeat spark (or cursor-tracking glint when hovering near bezel)
+            let spark_x = if near_cursor {
+                st.hover_x.clamp(r.x + 12.0, r.x + r.w - 12.0)
+            } else {
+                r.x + r.w * 0.5
+            };
+            d.fill_circle(
+                spark_x,
+                r.y + r.h * 0.5,
+                1.6 + 0.55 * wave + 0.5 * boost,
+                live_col.with_alpha((0.65 + 0.35 * wave).min(1.0)),
             );
         }
         push_hit(st, r, Action::ExpandPanel);
