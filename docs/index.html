@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Kuro — Pure Rust Dynamic Notch for Windows 11</title>
+  <link rel="icon" type="image/png" href="assets/kuro-icon.png" />
   <meta name="description" content="A 2 MB pure-Rust Direct2D + DirectComposition Dynamic Notch for Windows 11. Zero WebView2, ~44 MB RAM, Storage Radar, Behind My Back privacy audit, Smart Window Layouts, and Living Pulses. Free & open source." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -82,10 +83,239 @@
       width: 30px;
       height: 30px;
       border-radius: 9px;
-      background: #4ade80;
+      overflow: hidden;
       display: grid;
       place-items: center;
-      box-shadow: 0 4px 12px rgba(11, 12, 16, 0.12);
+      flex-shrink: 0;
+      box-shadow: 0 4px 12px rgba(11, 12, 16, 0.14);
+    }
+    .logo-mark img { width: 100%; height: 100%; object-fit: cover; display: block; }
+
+    /* =====================================================================
+       SCROLL PROGRESS HAIRLINE + CINEMA TRAILER + SCROLL REVEAL FX
+       ===================================================================== */
+    .scroll-hairline {
+      position: fixed;
+      top: 0;
+      left: 0;
+      height: 3px;
+      width: 100%;
+      z-index: 999;
+      pointer-events: none;
+      background: linear-gradient(90deg, #16a34a, #34d399, #38bdf8);
+      transform-origin: left center;
+      transform: scaleX(0);
+      will-change: transform;
+    }
+
+    [data-reveal] {
+      opacity: 0;
+      transform: translateY(28px) scale(0.985);
+      transition: opacity 680ms var(--ease), transform 760ms var(--ease);
+      will-change: opacity, transform;
+    }
+    [data-reveal].is-in {
+      opacity: 1;
+      transform: none;
+    }
+    [data-reveal][data-delay="1"] { transition-delay: 80ms; }
+    [data-reveal][data-delay="2"] { transition-delay: 160ms; }
+    [data-reveal][data-delay="3"] { transition-delay: 240ms; }
+
+    .bcard {
+      position: relative;
+      transform-style: preserve-3d;
+      will-change: transform;
+    }
+    .bcard::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: inherit;
+      pointer-events: none;
+      opacity: 0;
+      background: radial-gradient(380px circle at var(--mx, 50%) var(--my, 50%), rgba(52, 211, 153, 0.14), transparent 62%);
+      transition: opacity 240ms ease;
+    }
+    .bcard:hover::after { opacity: 1; }
+
+    .mn-bar i {
+      transition: width 1100ms var(--ease);
+    }
+    .bcard:not(.is-in) .mn-bar i[data-w] {
+      width: 0 !important;
+    }
+
+    .trailer-section {
+      background: #080a0f;
+      color: #f4f6fb;
+      padding: 96px 28px 104px;
+      position: relative;
+      overflow: hidden;
+    }
+    .trailer-section::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background-image:
+        linear-gradient(to right, rgba(255,255,255,0.03) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255,255,255,0.03) 1px, transparent 1px);
+      background-size: 48px 48px;
+      pointer-events: none;
+      mask-image: radial-gradient(ellipse 80% 70% at 50% 45%, #000 35%, transparent 100%);
+    }
+    .trailer-head {
+      max-width: 1160px;
+      margin: 0 auto 38px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 20px;
+      position: relative;
+      z-index: 2;
+    }
+    .trailer-kicker {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #34d399;
+      margin-bottom: 10px;
+    }
+    .trailer-head h2 {
+      font-size: clamp(2.1rem, 4vw, 3.3rem);
+      font-weight: 700;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+      color: #ffffff;
+    }
+    .trailer-head p {
+      color: #9ba3b5;
+      font-size: 15.5px;
+      max-width: 44ch;
+    }
+    .cinema-stage {
+      max-width: 1160px;
+      margin: 0 auto;
+      position: relative;
+      z-index: 2;
+      transition: transform 180ms linear;
+      will-change: transform;
+    }
+    .cinema-frame {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      border-radius: 26px;
+      overflow: hidden;
+      background: #050608;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      box-shadow: 0 38px 96px rgba(0, 0, 0, 0.65);
+    }
+    .cinema-frame video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .cinema-sound-pill {
+      position: absolute;
+      top: 18px;
+      right: 18px;
+      z-index: 4;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 18px;
+      border-radius: 99px;
+      background: rgba(8, 10, 15, 0.8);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 600;
+      transition: background 180ms var(--ease), transform 180ms var(--ease);
+    }
+    .cinema-sound-pill:hover { background: rgba(16, 22, 30, 0.94); transform: translateY(-1px); }
+    .cinema-bar {
+      position: absolute;
+      left: 16px;
+      right: 16px;
+      bottom: 16px;
+      z-index: 4;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 12px 16px;
+      border-radius: 16px;
+      background: rgba(8, 10, 15, 0.76);
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .cin-play {
+      width: 36px;
+      height: 36px;
+      border-radius: 50%;
+      background: #34d399;
+      color: #050608;
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      flex-shrink: 0;
+      transition: transform 150ms var(--ease);
+    }
+    .cin-play:hover { transform: scale(1.06); }
+    .cin-scrub {
+      flex: 1;
+      height: 6px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.14);
+      overflow: hidden;
+      cursor: pointer;
+      position: relative;
+    }
+    .cin-scrub-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #34d399, #38bdf8);
+    }
+    .cin-time {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      color: #cbd5e1;
+      min-width: 78px;
+      text-align: right;
+    }
+    .cinema-chapters {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-top: 20px;
+    }
+    .chap-btn {
+      padding: 9px 15px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: #9ba3b5;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      transition: all 180ms var(--ease);
+    }
+    .chap-btn:hover { background: rgba(255, 255, 255, 0.1); color: #ffffff; }
+    .chap-btn.active {
+      background: rgba(52, 211, 153, 0.16);
+      border-color: rgba(52, 211, 153, 0.55);
+      color: #34d399;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      [data-reveal] { opacity: 1 !important; transform: none !important; transition: none !important; }
+      .bcard, .cinema-stage { transform: none !important; }
+      .scroll-hairline { display: none; }
     }
     .nav-right {
       display: flex;
@@ -852,6 +1082,7 @@
   </style>
 </head>
 <body>
+  <div class="scroll-hairline" id="scrollHairline" aria-hidden="true"></div>
 
   <!-- =====================================================================
        HERO — LUMINOUS WHITE STUDIO + SILK GLASS RIBBONS
@@ -860,19 +1091,17 @@
     <header class="nav">
       <a href="#" class="logo">
         <span class="logo-mark">
-          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-            <rect x="2" y="2.5" width="12" height="5.5" rx="2.75" fill="#0b0c10"/>
-            <circle cx="8" cy="11.5" r="2" fill="#0b0c10"/>
-          </svg>
+          <img src="assets/kuro-icon.png" alt="Kuro icon" />
         </span>
         Kuro
       </a>
       <div class="nav-right">
         <nav class="nav-links">
+          <a href="#trailer">Trailer</a>
           <a href="#desktop">Preview</a>
           <a href="#rust">Why Rust</a>
           <a href="#customize">Themes</a>
-          <a href="#demo">Demo</a>
+          <a href="#demo">Live Demo</a>
           <a href="https://github.com/ProbotisOP/kuro" target="_blank" rel="noopener">GitHub</a>
         </nav>
         <a class="nav-dl" href="https://github.com/ProbotisOP/kuro/releases/latest/download/Kuro.exe">
@@ -918,9 +1147,9 @@
           <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 1.5h6.5V8H1V1.5Zm7.5 0H15V8H8.5V1.5ZM1 9h6.5v5.5H1V9Zm7.5 0H15v5.5H8.5V9Z"/></svg>
           Download Kuro.exe (2 MB)
         </a>
-        <a class="cta-light" href="#demo">
+        <a class="cta-light" href="#trailer">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.5 13 8l-9 5.5V2.5Z"/></svg>
-          Watch demo
+          Watch trailer
         </a>
       </div>
 
@@ -934,10 +1163,49 @@
   </section>
 
   <!-- =====================================================================
+       SECTION 1.5 — OFFICIAL LAUNCH TRAILER (CINEMA DARK TECH KEYNOTE)
+       ===================================================================== -->
+  <section id="trailer" class="trailer-section">
+    <div class="trailer-head" data-reveal>
+      <div>
+        <div class="trailer-kicker">OFFICIAL LAUNCH FILM · 38 SECONDS</div>
+        <h2>From 612 MB chaos<br>to a 2 MB hairline.</h2>
+      </div>
+      <p>Directed &amp; rendered in pure code — watch Kuro collapse eight background WebView2 processes into a single native Direct2D 1.1 command deck. <a href="#demo" style="color:#34d399; text-decoration:underline;">Skip to unedited Windows 11 demo ↓</a></p>
+    </div>
+
+    <div class="cinema-stage" id="cinemaStage" data-reveal data-delay="1">
+      <div class="cinema-frame">
+        <video id="trailerVideo" src="assets/kuro-trailer.mp4" poster="assets/kuro-trailer-poster.jpg" playsinline muted loop preload="metadata"></video>
+        <button class="cinema-sound-pill" id="cinSoundBtn" type="button">
+          <span id="cinSoundIcon">🔇</span>
+          <span id="cinSoundTxt">Unmute &amp; Replay with Sound</span>
+        </button>
+        <div class="cinema-bar">
+          <button class="cin-play" id="cinPlayBtn" type="button" aria-label="Play or pause trailer">❚❚</button>
+          <div class="cin-scrub" id="cinScrub" role="slider" aria-label="Trailer timeline" aria-valuemin="0" aria-valuemax="38" aria-valuenow="0">
+            <div class="cin-scrub-fill" id="cinFill"></div>
+          </div>
+          <span class="cin-time" id="cinTime">0:00 / 0:38</span>
+        </div>
+      </div>
+
+      <div class="cinema-chapters" id="cinChapters" role="group" aria-label="Trailer chapters">
+        <button class="chap-btn active" data-t="0" type="button">0:00 Bloat Storm</button>
+        <button class="chap-btn" data-t="11" type="button">0:11 Emerald Snap</button>
+        <button class="chap-btn" data-t="14" type="button">0:14 2 MB / 0 WebView</button>
+        <button class="chap-btn" data-t="21" type="button">0:21 Media Island</button>
+        <button class="chap-btn" data-t="24.5" type="button">0:24 Living Pulses</button>
+        <button class="chap-btn" data-t="28" type="button">0:28 Clarity &amp; Layouts</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- =====================================================================
        SECTION 2 — SOFT BLUE INTERACTIVE WINDOWS 11 DESKTOP SHOWCASE
        ===================================================================== -->
   <section id="desktop" class="desktop-section">
-    <div class="laptop-frame">
+    <div class="laptop-frame" id="laptopFrame" data-reveal>
       <img class="laptop-wallpaper" src="assets/win11-bloom.jpg" alt="Windows 11 Bloom Wallpaper" />
 
       <div class="screen-notch" id="screenNotch">
@@ -974,14 +1242,14 @@
        ===================================================================== -->
   <section id="rust" class="bento-section">
     <div class="container">
-      <div class="split-head">
+      <div class="split-head" data-reveal>
         <h2>2 MB binary.<br>Zero WebView2.<br>Zero bloat.</h2>
         <p>Other desktop notches embed Chromium and quietly eat 500 MB of RAM across 6 background processes. Kuro renders natively on your GPU with Rust, Direct2D 1.1, and DirectComposition.</p>
       </div>
 
       <!-- Row 1: Pure Rust Footprint + Storage Radar -->
       <div class="bento-row-2">
-        <article class="bcard">
+        <article class="bcard" data-reveal>
           <div class="bcard-stage tint-mint">
             <div class="mini-notch">
               <div class="mn-head"><span>MEMORY BENCHMARK</span><span class="mono" style="color:#4ade80;">PURE RUST</span></div>
@@ -989,17 +1257,17 @@
                 <span class="mn-tag"><span class="mn-dot" style="background:#4ade80"></span>Kuro Native (Direct2D)</span>
                 <span class="mn-val mono" style="color:#4ade80;">44 MB · 0 WV2</span>
               </div>
-              <div class="mn-bar"><i style="width:9%; background:#4ade80"></i></div>
+              <div class="mn-bar"><i data-w="9%" style="width:9%; background:#4ade80"></i></div>
               <div class="mn-row" style="margin-top:8px;">
                 <span class="mn-tag"><span class="mn-dot" style="background:#fbbf24"></span>WebView2 / Tauri Docks</span>
                 <span class="mn-val mono">340 MB · 6 procs</span>
               </div>
-              <div class="mn-bar"><i style="width:58%; background:#fbbf24"></i></div>
+              <div class="mn-bar"><i data-w="58%" style="width:58%; background:#fbbf24"></i></div>
               <div class="mn-row" style="margin-top:8px;">
                 <span class="mn-tag"><span class="mn-dot" style="background:#f87171"></span>Electron Desktop Docks</span>
                 <span class="mn-val mono">580 MB · 7 procs</span>
               </div>
-              <div class="mn-bar"><i style="width:94%; background:#f87171"></i></div>
+              <div class="mn-bar"><i data-w="94%" style="width:94%; background:#f87171"></i></div>
             </div>
           </div>
           <div class="bcard-foot">
@@ -1011,7 +1279,7 @@
           </div>
         </article>
 
-        <article class="bcard">
+        <article class="bcard" data-reveal data-delay="1">
           <div class="bcard-stage tint-lavender">
             <div class="mini-notch">
               <div class="mn-head"><span>STORAGE RADAR</span><span class="mono" style="color:#fbbf24;">49.9 GB</span></div>
@@ -1033,7 +1301,7 @@
 
       <!-- Row 2: Behind My Back + Living Pulses + AI Limits -->
       <div class="bento-row-3">
-        <article class="bcard">
+        <article class="bcard" data-reveal>
           <div class="bcard-stage tint-sky">
             <div class="mini-notch">
               <div class="mn-head"><span>BEHIND MY BACK</span><span class="mono" style="color:#38bdf8;">LIVE</span></div>
@@ -1052,7 +1320,7 @@
           </div>
         </article>
 
-        <article class="bcard">
+        <article class="bcard" data-reveal data-delay="1">
           <div class="bcard-stage tint-peach">
             <div class="mini-notch">
               <div class="mn-head"><span>LIVING PULSES</span><span class="mono" style="color:#fbbf24;">WIN32</span></div>
@@ -1071,7 +1339,7 @@
           </div>
         </article>
 
-        <article class="bcard">
+        <article class="bcard" data-reveal data-delay="2">
           <div class="bcard-stage tint-sage">
             <div class="mini-notch">
               <div class="mn-head"><span>AI USAGE &amp; AGENTS</span><span class="mono" style="color:#34d399;">LIVE</span></div>
@@ -1093,7 +1361,7 @@
 
       <!-- Row 3: Smart Layouts + Actionable OTP & Clipboard -->
       <div class="bento-row-2b">
-        <article class="bcard">
+        <article class="bcard" data-reveal>
           <div class="bcard-stage tint-butter">
             <div class="mini-notch">
               <div class="mn-head"><span>SMART WINDOW LAYOUTS</span><span class="mono">1-CLICK</span></div>
@@ -1111,7 +1379,7 @@
           </div>
         </article>
 
-        <article class="bcard">
+        <article class="bcard" data-reveal data-delay="1">
           <div class="bcard-stage tint-ice">
             <div class="mini-notch">
               <div class="mn-head"><span>INBOX &amp; CLIPBOARD</span><span class="mono" style="color:#34d399;">OTP READY</span></div>
@@ -1136,7 +1404,7 @@
        SECTION 4 — DRAMATIC DARK STUDIO CUSTOMIZER (LIKE REF #4)
        ===================================================================== -->
   <section id="customize" class="dark-band-wrap">
-    <div class="dark-studio">
+    <div class="dark-studio" data-reveal>
       <div class="ds-left">
         <h2>Your notch.<br>Your material.</h2>
         <p>Switch live between Obsidian OLED, translucent Liquid Glass, and Porcelain Light. Auto-tucks into a 5px slim line after 10 seconds so your browser tabs stay completely free.</p>
@@ -1196,12 +1464,12 @@
        ===================================================================== -->
   <section id="demo" class="demo-section">
     <div class="container">
-      <div class="split-head">
+      <div class="split-head" data-reveal>
         <h2>Watch the real Windows 11 demo.</h2>
         <p>100 seconds unedited — media controls, Storage Radar opening Explorer, Smart Window Layouts, Antigravity replies, Phone Link OTPs, and live battery/Wi-Fi pulses. <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3" target="_blank" rel="noopener" style="color:var(--blue); text-decoration:underline;">Open on Loom</a></p>
       </div>
 
-      <div class="loom-wrap">
+      <div class="loom-wrap" data-reveal data-delay="1">
         <iframe
           src="https://www.loom.com/embed/3be26791e2c74ebe9a393c5a0c7344c3?hide_owner=true&hide_share=true&hide_title=true&hideEmbedTopBar=true"
           allowfullscreen
@@ -1239,10 +1507,7 @@
       <div>
         <div class="logo" style="margin-bottom:6px;">
           <span class="logo-mark">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-              <rect x="2" y="2.5" width="12" height="5.5" rx="2.75" fill="#0b0c10"/>
-              <circle cx="8" cy="11.5" r="2" fill="#0b0c10"/>
-            </svg>
+            <img src="assets/kuro-icon.png" alt="Kuro icon" />
           </span>
           Kuro
         </div>
@@ -1459,6 +1724,131 @@
       }
       wireCopy('heroCopy', 'heroCmd');
       wireCopy('footCopy', 'footCmd');
+
+      // 4. Cinema Trailer Controller (auto-play in view, sound toggle, chapter scrub)
+      const vid = document.getElementById('trailerVideo');
+      const playBtn = document.getElementById('cinPlayBtn');
+      const soundBtn = document.getElementById('cinSoundBtn');
+      const soundIcon = document.getElementById('cinSoundIcon');
+      const soundTxt = document.getElementById('cinSoundTxt');
+      const scrub = document.getElementById('cinScrub');
+      const fill = document.getElementById('cinFill');
+      const timeEl = document.getElementById('cinTime');
+      const chapBtns = Array.from(document.querySelectorAll('#cinChapters .chap-btn'));
+      const fmtT = (s) => `0:${String(Math.floor(s)).padStart(2, '0')}`;
+
+      if (vid) {
+        const syncUi = () => {
+          const d = vid.duration || 38;
+          const pct = Math.min(100, (vid.currentTime / d) * 100);
+          fill.style.width = `${pct}%`;
+          timeEl.textContent = `${fmtT(vid.currentTime)} / ${fmtT(d)}`;
+          playBtn.textContent = vid.paused ? '▶' : '❚❚';
+          let activeIdx = 0;
+          chapBtns.forEach((b, i) => { if (vid.currentTime >= parseFloat(b.dataset.t)) activeIdx = i; });
+          chapBtns.forEach((b, i) => b.classList.toggle('active', i === activeIdx));
+        };
+        vid.addEventListener('timeupdate', syncUi);
+        vid.addEventListener('play', syncUi);
+        vid.addEventListener('pause', syncUi);
+
+        playBtn.addEventListener('click', () => { vid.paused ? vid.play().catch(() => {}) : vid.pause(); });
+        soundBtn.addEventListener('click', () => {
+          if (vid.muted) {
+            vid.muted = false;
+            vid.currentTime = 0;
+            vid.play().catch(() => {});
+            soundIcon.textContent = '🔊';
+            soundTxt.textContent = 'Sound On';
+          } else {
+            vid.muted = true;
+            soundIcon.textContent = '🔇';
+            soundTxt.textContent = 'Unmute & Replay with Sound';
+          }
+        });
+        scrub.addEventListener('click', (e) => {
+          const r = scrub.getBoundingClientRect();
+          const u = Math.max(0, Math.min(1, (e.clientX - r.left) / r.width));
+          vid.currentTime = u * (vid.duration || 38);
+          vid.play().catch(() => {});
+        });
+        chapBtns.forEach((b) => {
+          b.addEventListener('click', () => {
+            vid.currentTime = parseFloat(b.dataset.t);
+            vid.play().catch(() => {});
+          });
+        });
+
+        const vio = new IntersectionObserver((entries) => {
+          entries.forEach((ent) => {
+            if (ent.isIntersecting) vid.play().catch(() => {});
+            else if (vid.muted) vid.pause();
+          });
+        }, { threshold: 0.35 });
+        vio.observe(vid);
+      }
+
+      // 5. Scroll Progress Hairline + Scroll Reveals + Parallax Cinema Depth + 3D Bento Tilt
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const hairline = document.getElementById('scrollHairline');
+      const cinemaStage = document.getElementById('cinemaStage');
+      const laptopFrame = document.getElementById('laptopFrame');
+
+      if (!reduced) {
+        const revIO = new IntersectionObserver((entries) => {
+          entries.forEach((ent) => {
+            if (ent.isIntersecting) {
+              ent.target.classList.add('is-in');
+              revIO.unobserve(ent.target);
+            }
+          });
+        }, { threshold: 0.14, rootMargin: '0px 0px -40px 0px' });
+        document.querySelectorAll('[data-reveal]').forEach((el) => revIO.observe(el));
+
+        let ticking = false;
+        const onScroll = () => {
+          ticking = false;
+          const maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+          const prog = Math.min(1, Math.max(0, window.scrollY / maxScroll));
+          if (hairline) hairline.style.transform = `scaleX(${prog})`;
+
+          const vh = window.innerHeight;
+          if (cinemaStage) {
+            const r = cinemaStage.getBoundingClientRect();
+            const dist = Math.abs((r.top + r.height / 2) - vh / 2) / vh;
+            const sc = Math.max(0.95, 1.0 - Math.min(1, dist) * 0.045);
+            cinemaStage.style.transform = `scale(${sc.toFixed(4)})`;
+          }
+          if (laptopFrame && laptopFrame.classList.contains('is-in')) {
+            const r = laptopFrame.getBoundingClientRect();
+            const offset = ((r.top + r.height / 2) - vh / 2) / vh;
+            laptopFrame.style.transform = `translateY(${(offset * -18).toFixed(1)}px)`;
+          }
+        };
+        window.addEventListener('scroll', () => {
+          if (!ticking) { ticking = true; requestAnimationFrame(onScroll); }
+        }, { passive: true });
+        onScroll();
+
+        // Subtle 3D tilt + radial emerald specular spotlight on bento cards
+        document.querySelectorAll('.bcard').forEach((card) => {
+          card.addEventListener('mousemove', (e) => {
+            const r = card.getBoundingClientRect();
+            const px = (e.clientX - r.left) / r.width;
+            const py = (e.clientY - r.top) / r.height;
+            card.style.setProperty('--mx', `${(px * 100).toFixed(1)}%`);
+            card.style.setProperty('--my', `${(py * 100).toFixed(1)}%`);
+            const rx = (0.5 - py) * 5.0;
+            const ry = (px - 0.5) * 6.0;
+            card.style.transform = `perspective(900px) rotateX(${rx.toFixed(2)}deg) rotateY(${ry.toFixed(2)}deg) translateY(-4px)`;
+          });
+          card.addEventListener('mouseleave', () => {
+            card.style.transform = '';
+          });
+        });
+      } else {
+        document.querySelectorAll('[data-reveal]').forEach((el) => el.classList.add('is-in'));
+      }
     })();
   </script>
 </body>

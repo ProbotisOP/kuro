@@ -1,0 +1,139 @@
+@import "tailwindcss";
+
+:root {
+  --accent: #10b981;
+  --ease-fluid: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-quick: cubic-bezier(0.2, 0.9, 0.25, 1);
+
+  /* Obsidian (pure pitch-black hardware capsule like Apple Dynamic Island) */
+  --notch-bg: #000000;
+  --notch-backdrop: none;
+  --notch-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 36%);
+  --surface: #121317;
+  --surface-2: #1a1c22;
+  --surface-hover: #22252e;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-rim: rgba(255, 255, 255, 0.14);
+  --inset-rim: inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --fg: #ffffff;
+  --fg-muted: #9b9ca6;
+  --fg-dim: #5d5f6b;
+  --shadow: 0 24px 58px -14px rgba(0, 0, 0, 0.92), 0 6px 18px -4px rgba(0, 0, 0, 0.65);
+}
+
+[data-theme='glass'] {
+  /* Liquid Glass — sculpted frosted dark optical glass with specular refraction rim */
+  --notch-bg: linear-gradient(155deg, rgba(24, 28, 38, 0.72) 0%, rgba(10, 12, 18, 0.64) 55%, rgba(18, 22, 32, 0.76) 100%);
+  --notch-backdrop: blur(36px) saturate(210%) contrast(1.06);
+  --notch-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.24) 0%,
+    rgba(255, 255, 255, 0.06) 18%,
+    rgba(255, 255, 255, 0) 48%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  --surface: rgba(255, 255, 255, 0.08);
+  --surface-2: rgba(255, 255, 255, 0.13);
+  --surface-hover: rgba(255, 255, 255, 0.18);
+  --border: rgba(255, 255, 255, 0.18);
+  --border-rim: rgba(255, 255, 255, 0.34);
+  --inset-rim:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.38),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.10),
+    inset 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset -1px 0 0 rgba(255, 255, 255, 0.08);
+  --fg: #ffffff;
+  --fg-muted: rgba(240, 244, 255, 0.74);
+  --fg-dim: rgba(220, 228, 248, 0.48);
+  --shadow: 0 26px 64px -14px rgba(0, 0, 0, 0.65), 0 4px 20px -4px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme='light'] {
+  --notch-bg: rgba(252, 252, 254, 0.96);
+  --notch-backdrop: blur(28px) saturate(160%);
+  --notch-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.8) 0%, rgba(255, 255, 255, 0) 35%);
+  --surface: rgba(15, 23, 42, 0.055);
+  --surface-2: rgba(15, 23, 42, 0.095);
+  --surface-hover: rgba(15, 23, 42, 0.13);
+  --border: rgba(15, 23, 42, 0.09);
+  --border-rim: rgba(15, 23, 42, 0.15);
+  --inset-rim: inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --fg: #0e1015;
+  --fg-muted: #525866;
+  --fg-dim: #868d9b;
+  --shadow: 0 24px 54px -14px rgba(15, 23, 42, 0.28), 0 4px 16px -4px rgba(15, 23, 42, 0.12);
+}
+
+html, body, #app {
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  background: transparent !important;
+  overflow: hidden;
+  font-family: "Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI", -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  color: var(--fg);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+
+.kuro-scroll::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+.kuro-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.kuro-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-rim);
+  border-radius: 999px;
+}
+
+.kuro-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  outline: none;
+  cursor: pointer;
+}
+.kuro-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: var(--fg);
+  box-shadow: 0 1px 5px rgba(0, 0, 0, 0.45);
+  transition: transform 140ms var(--ease-quick);
+}
+.kuro-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+@keyframes viewIn {
+  from { opacity: 0; transform: translateY(5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.view-enter {
+  animation: viewIn 180ms var(--ease-fluid) both;
+}
+
+@keyframes subSlideIn {
+  from { opacity: 0; transform: translateX(10px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+.sub-enter {
+  animation: subSlideIn 180ms var(--ease-fluid) both;
+}
+
+@keyframes spinSlow {
+  to { transform: rotate(360deg); }
+}
+.animate-spin-slow {
+  animation: spinSlow 1.35s linear infinite;
+}

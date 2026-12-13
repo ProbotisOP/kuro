@@ -6,3 +6,7 @@ Kuro.exe
 *.log
 .DS_Store
 Thumbs.db
+trailer/out/
+trailer/stills/
+trailer/kuro-trailer.mp4
+trailer/fonts/

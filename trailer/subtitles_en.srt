@@ -1,0 +1,23 @@
+1
+00:00:00,400 --> 00:00:03,400
+Most desktop utilities embed an entire browser.
+
+2
+00:00:04,000 --> 00:00:08,600
+Eight background processes. Over 600 MB of RAM.
+
+3
+00:00:11,600 --> 00:00:13,800
+Meet Kuro. Compiled straight to Direct2D.
+
+4
+00:00:21,200 --> 00:00:24,100
+Wakes on hover. Pulses with your audio.
+
+5
+00:00:24,600 --> 00:00:27,700
+Real-time Wi-Fi, privacy, and download pulses.
+
+6
+00:00:28,100 --> 00:00:31,600
+Storage Radar, privacy audit, and 1-click layouts.

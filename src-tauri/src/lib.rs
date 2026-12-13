@@ -59,14 +59,15 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetMessageW, GetWindowRect, KillTimer, LoadCursorW, LoadIconW, PostMessageW,
-    PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-    TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_TOPMOST, IDC_ARROW,
-    IDI_APPLICATION, MF_SEPARATOR, MF_STRING, MSG, SWP_NOACTIVATE, SW_SHOWNOACTIVATE,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP, WM_CHAR, WM_COMMAND, WM_DESTROY, WM_DEVICECHANGE,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowRect, KillTimer, LoadCursorW, LoadIconW,
+    LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetTimer,
+    SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HICON,
+    HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING,
+    MSG, SM_CXICON, SM_CXSMICON, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
+    WM_APP, WM_CHAR, WM_COMMAND, WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+    WS_POPUP,
 };
 use workspaces::{WorkspacePreset, WorkspaceStore};
 
@@ -764,9 +765,16 @@ impl Runtime {
             }
             Action::DismissPulse => {
                 self.ui.pulse_banner = None;
+                self.ui.hover_since = None;
+                self.ui.cursor_inside = false;
+                if self.ui.prefs.auto_retract_10s && self.ui.mode == ShellMode::Dormant {
+                    self.ui.retracted = true;
+                    self.ui.tuck_anim_start = Some(Instant::now());
+                }
             }
             Action::RunPulseAction(pa) => {
                 self.ui.pulse_banner = None;
+                self.ui.hover_since = None;
                 match pa {
                     PulseAction::OpenHealth => {
                         self.ui.sub = SubView::None;
@@ -795,6 +803,11 @@ impl Runtime {
                         self.handle_action(Action::EndAppProcess(name));
                     }
                     PulseAction::RevealFile(path) => {
+                        self.ui.cursor_inside = false;
+                        if self.ui.prefs.auto_retract_10s && self.ui.mode == ShellMode::Dormant {
+                            self.ui.retracted = true;
+                            self.ui.tuck_anim_start = Some(Instant::now());
+                        }
                         std::thread::spawn(move || radar::reveal_in_explorer(&path));
                     }
                 }
@@ -978,6 +991,7 @@ impl Runtime {
                             self.ui.expanded_notif_id = Some(item.id);
                         }
                         self.ui.touch_interaction();
+                        self.ui.hover_since = None;
                         let dur = Duration::from_millis(alert.duration_ms.clamp(2200, 12000));
                         self.ui.pulse_banner = Some((alert, Instant::now() + dur));
                         self.dirty = true;
@@ -1023,6 +1037,12 @@ impl Runtime {
                         self.ui.hover_x = lx;
                         self.ui.hover_y = ly;
                         let inside = self.ui.pill_rect().contains(lx, ly);
+                        // While a live actionable banner (Download Reveal, OTP toast, Clip toast, Pulse) is up,
+                        // do NOT auto-expand into Peek on hover — keep it rock-steady solely for its action button!
+                        let now = Instant::now();
+                        let banner_active = self.ui.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
+                            || self.ui.toast_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
+                            || self.ui.clip_toast.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
                         if inside {
                             self.ui.cursor_inside = true;
                             self.ui.leave_since = None;
@@ -1031,9 +1051,10 @@ impl Runtime {
                             }
                             if self.ui.prefs.hover_to_peek
                                 && self.ui.mode == ShellMode::Dormant
+                                && !banner_active
                                 && self.ui.hover_since.is_none()
                             {
-                                self.ui.hover_since = Some(Instant::now());
+                                self.ui.hover_since = Some(now);
                                 self.ensure_anim();
                             }
                         } else {
@@ -1060,10 +1081,17 @@ impl Runtime {
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.033);
         self.last_frame = now;
 
-        // Zoom-style hover activation: 130ms dwell opens Peek smoothly (wakes from tucked slim line too)
+        // Zoom-style hover activation: 130ms dwell opens Peek smoothly (suppressed while actionable banners are active)
+        let banner_active = self.ui.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
+            || self.ui.toast_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
+            || self.ui.clip_toast.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
+        if banner_active {
+            self.ui.hover_since = None;
+        }
         if let Some(hs) = self.ui.hover_since {
             if self.ui.prefs.hover_to_peek
                 && self.ui.mode == ShellMode::Dormant
+                && !banner_active
                 && now.duration_since(hs) >= Duration::from_millis(130)
             {
                 self.ui.hover_since = None;
@@ -1118,6 +1146,12 @@ impl Runtime {
         }
         if self.ui.pulse_banner.as_ref().map(|(_, t)| *t <= now).unwrap_or(false) {
             self.ui.pulse_banner = None;
+            self.ui.hover_since = None;
+            self.ui.cursor_inside = false;
+            if self.ui.prefs.auto_retract_10s && self.ui.mode == ShellMode::Dormant {
+                self.ui.retracted = true;
+                self.ui.tuck_anim_start = Some(now);
+            }
             self.dirty = true;
         }
         if self.ui.music_toast.map(|t| t <= now).unwrap_or(false) {
@@ -1150,6 +1184,21 @@ impl Runtime {
     }
 }
 
+fn load_embedded_icon(small: bool) -> HICON {
+    unsafe {
+        let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        let sz = GetSystemMetrics(if small { SM_CXSMICON } else { SM_CXICON }).max(if small { 16 } else { 32 });
+        if let Ok(handle) = LoadImageW(hinst, PCWSTR(1 as *const u16), IMAGE_ICON, sz, sz, LR_DEFAULTCOLOR) {
+            if !handle.is_invalid() {
+                return HICON(handle.0);
+            }
+        }
+        LoadIconW(hinst, PCWSTR(1 as *const u16))
+            .or_else(|_| LoadIconW(HINSTANCE::default(), IDI_APPLICATION))
+            .unwrap_or_default()
+    }
+}
+
 fn add_tray_icon(hwnd: HWND) {
     unsafe {
         let mut nid = NOTIFYICONDATAW::default();
@@ -1158,7 +1207,7 @@ fn add_tray_icon(hwnd: HWND) {
         nid.uID = 1;
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = WM_APP_TRAY;
-        nid.hIcon = LoadIconW(HINSTANCE::default(), IDI_APPLICATION).unwrap_or_default();
+        nid.hIcon = load_embedded_icon(true);
         let tip = wide("Kuro Dynamic Notch (Native Direct2D)");
         let n = tip.len().min(nid.szTip.len());
         nid.szTip[..n].copy_from_slice(&tip[..n]);
@@ -1590,6 +1639,8 @@ pub fn run() {
             style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinst,
+            hIcon: load_embedded_icon(false),
+            hIconSm: load_embedded_icon(true),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             lpszClassName: PCWSTR(class_name.as_ptr()),
             ..Default::default()

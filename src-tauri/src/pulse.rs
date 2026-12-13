@@ -703,7 +703,7 @@ where
                                             action: Some(PulseAction::RevealFile(
                                                 e.path().to_string_lossy().to_string(),
                                             )),
-                                            duration_ms: 5500,
+                                            duration_ms: 7000,
                                             also_notify: false,
                                         }));
                                     }

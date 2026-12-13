@@ -1,0 +1,13 @@
+Kuro Launch Trailer — Third-Party Asset Credits
+
+Fonts (SIL Open Font License 1.1):
+- Inter — Rasmus Andersson (https://github.com/google/fonts/tree/main/ofl/inter)
+- Inter Tight — Rasmus Andersson (https://github.com/google/fonts/tree/main/ofl/intertight)
+- JetBrains Mono — JetBrains (https://github.com/google/fonts/tree/main/ofl/jetbrainsmono)
+
+Audio:
+- Original procedural music and foley synthesized in Python using NumPy, SciPy, and Lemo-Opuscar core/audio/sfx.py (MIT). No third-party audio samples.
+
+Visuals:
+- All UI elements, animations, shaders, and telemetry drawn procedurally in HTML5 Canvas 2D.
+- Kuro app icon (kuro-icon.png) — custom project artwork owned by ProbotisOP.
