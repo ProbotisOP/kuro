@@ -102,6 +102,8 @@ pub struct UserPrefs {
     #[serde(default = "default_true")]
     pub live_pulses: bool,
     #[serde(default)]
+    pub hide_while_playing: bool,
+    #[serde(default)]
     pub position: BarPosition,
     pub saved_commands: Vec<(String, String)>,
 }
@@ -115,6 +117,7 @@ impl Default for UserPrefs {
             hover_to_peek: true,
             auto_retract_10s: true,
             live_pulses: true,
+            hide_while_playing: false,
             position: BarPosition::Center,
             saved_commands: vec![
                 ("Flush DNS".into(), "ipconfig /flushdns".into()),
@@ -380,6 +383,7 @@ pub enum Action {
     ToggleHoverPeek,
     ToggleAutoRetract,
     ToggleLivePulses,
+    ToggleHideWhilePlaying,
     ToggleStartup,
     ToggleAutoHideFs,
     RunPulseAction(PulseAction),
@@ -638,7 +642,7 @@ impl UiState {
 
     pub fn is_tucked(&self) -> bool {
         self.mode == ShellMode::Dormant
-            && !self.media.is_playing
+            && (!self.media.is_playing || self.prefs.hide_while_playing)
             && (self.prefs.idle_style == IdleStyle::SlimBar
                 || (self.prefs.auto_retract_10s && self.retracted))
     }
@@ -690,8 +694,8 @@ impl UiState {
                     let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
                     return (252.0, 32.0, y, 15.0);
                 }
-                // Never hide/tuck while music is playing: keep the compact Now Playing Dynamic Island visible
-                if self.media.is_playing {
+                // Keep compact Now Playing Dynamic Island visible while playing unless user enabled hide_while_playing
+                if self.media.is_playing && !self.prefs.hide_while_playing {
                     let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
                     return (304.0, 32.0, y, 15.0);
                 }

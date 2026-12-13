@@ -90,6 +90,7 @@ const MENU_TOGGLE_HOVER: usize = 1011;
 const MENU_TOGGLE_RETRACT: usize = 1012;
 const MENU_TOGGLE_PULSES: usize = 1013;
 const MENU_TOGGLE_STARTUP: usize = 1014;
+const MENU_TOGGLE_HIDE_MUSIC: usize = 1015;
 const MENU_QUIT: usize = 1099;
 
 static CURSOR_X: AtomicI32 = AtomicI32::new(-1000);
@@ -777,6 +778,21 @@ impl Runtime {
                 self.pulses_enabled.store(self.ui.prefs.live_pulses, Ordering::Relaxed);
                 self.ui.prefs.save(&self.dir);
             }
+            Action::ToggleHideWhilePlaying => {
+                self.ui.prefs.hide_while_playing = !self.ui.prefs.hide_while_playing;
+                self.ui.prefs.save(&self.dir);
+                if self.ui.prefs.hide_while_playing {
+                    self.ui.last_interaction = Instant::now();
+                } else if self.ui.media.is_playing {
+                    self.ui.retracted = false;
+                    self.ui.tuck_anim_start = None;
+                }
+                self.ui.set_feedback(if self.ui.prefs.hide_while_playing {
+                    "Hide While Playing: ON"
+                } else {
+                    "Hide While Playing: OFF"
+                });
+            }
             Action::ToggleStartup => {
                 let next = !self.ui.startup_enabled;
                 self.ui.startup_enabled = system::set_startup_enabled(next);
@@ -879,9 +895,11 @@ impl Runtime {
                             self.ui.last_interaction = Instant::now();
                         }
                     } else {
-                        // Never stay tucked while music is playing
-                        self.ui.retracted = false;
-                        self.ui.tuck_anim_start = None;
+                        // Keep visible while music plays unless user enabled hide_while_playing
+                        if !self.ui.prefs.hide_while_playing {
+                            self.ui.retracted = false;
+                            self.ui.tuck_anim_start = None;
+                        }
                         if (started_playing || track_changed)
                             && self.ui.mode == ShellMode::Dormant
                             && self.ui.prefs.live_pulses
@@ -1166,11 +1184,11 @@ impl Runtime {
             }
         }
 
-        // Auto-tuck into living slim line after 10 seconds idle (NEVER hide while music is playing!)
+        // Auto-tuck into living slim line after 10 seconds idle (keeps music visible unless hide_while_playing is ON)
         if self.ui.prefs.auto_retract_10s
             && self.ui.mode == ShellMode::Dormant
             && !self.ui.retracted
-            && !self.ui.media.is_playing
+            && (!self.ui.media.is_playing || self.ui.prefs.hide_while_playing)
             && !self.ui.cursor_inside
             && self.ui.toast_banner.is_none()
             && self.ui.clip_toast.is_none()
@@ -1310,6 +1328,7 @@ fn show_tray_menu(hwnd: HWND) {
             add(MENU_TOGGLE_HOVER, "Toggle Hover Zoom");
             add(MENU_TOGGLE_RETRACT, "Toggle 10s Auto-Tuck Line");
             add(MENU_TOGGLE_PULSES, "Toggle Living Pulses");
+            add(MENU_TOGGLE_HIDE_MUSIC, "Toggle Hide While Playing Music");
             add(MENU_TOGGLE_STARTUP, "Toggle Start with Windows");
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             add(MENU_QUIT, "Quit Kuro");
@@ -1354,7 +1373,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         let should_retract = rt.ui.prefs.auto_retract_10s
                             && rt.ui.mode == ShellMode::Dormant
                             && !rt.ui.retracted
-                            && !rt.ui.media.is_playing
+                            && (!rt.ui.media.is_playing || rt.ui.prefs.hide_while_playing)
                             && !rt.ui.cursor_inside
                             && rt.ui.toast_banner.is_none()
                             && rt.ui.clip_toast.is_none()
@@ -1658,6 +1677,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         MENU_TOGGLE_HOVER => rt.handle_action(Action::ToggleHoverPeek),
                         MENU_TOGGLE_RETRACT => rt.handle_action(Action::ToggleAutoRetract),
                         MENU_TOGGLE_PULSES => rt.handle_action(Action::ToggleLivePulses),
+                        MENU_TOGGLE_HIDE_MUSIC => rt.handle_action(Action::ToggleHideWhilePlaying),
                         MENU_TOGGLE_STARTUP => rt.handle_action(Action::ToggleStartup),
                         MENU_QUIT => PostQuitMessage(0),
                         _ => {}
@@ -1861,13 +1881,12 @@ pub fn run() {
         std::thread::Builder::new()
             .name("kuro-media-poll".into())
             .spawn(move || {
-                let mut cached_key = String::new();
-                let mut cached_thumb = None;
+                let mut thumb_cache = media::ThumbCache::default();
                 let mut last_fs = false;
                 let mut tick = 0u64;
                 loop {
                     let pref = pref_app.lock().ok().and_then(|g| g.clone());
-                    let snap = media::poll_media(pref.as_deref(), &mut cached_key, &mut cached_thumb);
+                    let snap = media::poll_media(pref.as_deref(), &mut thumb_cache);
                     playing_flag.store(snap.is_playing, Ordering::Relaxed);
                     send_bg(&tx, hwnd_raw, BgMsg::Media(snap));
 
@@ -1876,11 +1895,11 @@ pub fn run() {
                         last_fs = fs;
                         send_bg(&tx, hwnd_raw, BgMsg::Fullscreen(fs));
                     }
-                    if tick % 4 == 0 {
+                    if tick % 5 == 0 {
                         send_bg(&tx, hwnd_raw, BgMsg::Privacy(system::check_privacy_status()));
                     }
                     tick = tick.wrapping_add(1);
-                    std::thread::sleep(Duration::from_millis(900));
+                    std::thread::sleep(Duration::from_millis(650));
                 }
             })
             .ok();

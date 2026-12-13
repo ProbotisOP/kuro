@@ -57,9 +57,19 @@ fn friendly_app_name(raw: &str) -> String {
     }
 }
 
+#[derive(Default)]
+pub struct ThumbCache {
+    pub key: String,
+    pub prev_hash: u64,
+    pub cur_hash: u64,
+    pub same_hash_polls: u8,
+    pub retries_left: u8,
+    pub thumb: Option<(String, [u8; 3])>,
+}
+
 fn read_thumbnail(
     session: &GlobalSystemMediaTransportControlsSession,
-) -> Option<(String, [u8; 3])> {
+) -> Option<(String, [u8; 3], u64)> {
     let props = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?;
     let thumb = props.Thumbnail().ok()?;
     let stream = thumb.OpenReadAsync().ok()?.get().ok()?;
@@ -83,12 +93,13 @@ fn read_thumbnail(
         "image/jpeg"
     };
 
-    // Derive deterministic vibrant accent from image bytes hash (fast, zero-decode)
-    let mut h: u32 = 2166136261;
-    for b in bytes.iter().step_by((bytes.len() / 64).max(1)) {
-        h ^= *b as u32;
-        h = h.wrapping_mul(16777619);
+    // Full FNV-1a 64-bit hash over thumbnail bytes to detect stale previous-track cover art
+    let mut full_hash: u64 = 14695981039346656037;
+    for &b in &bytes {
+        full_hash ^= b as u64;
+        full_hash = full_hash.wrapping_mul(1099511628211);
     }
+
     let palette: [[u8; 3]; 6] = [
         [56, 189, 248],  // sky
         [167, 139, 250], // violet
@@ -97,9 +108,9 @@ fn read_thumbnail(
         [244, 114, 182], // rose
         [96, 165, 250],  // blue
     ];
-    let accent = palette[(h as usize) % palette.len()];
+    let accent = palette[(full_hash as usize) % palette.len()];
     let b64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    Some((format!("data:{};base64,{}", mime, b64), accent))
+    Some((format!("data:{};base64,{}", mime, b64), accent, full_hash))
 }
 
 fn find_session(
@@ -129,11 +140,7 @@ fn find_session(
     Some((mgr, current))
 }
 
-pub fn poll_media(
-    preferred_app: Option<&str>,
-    cached_key: &mut String,
-    cached_thumb: &mut Option<(String, [u8; 3])>,
-) -> MediaSnapshot {
+pub fn poll_media(preferred_app: Option<&str>, cache: &mut ThumbCache) -> MediaSnapshot {
     let Some((mgr, current)) = find_session(preferred_app) else {
         return MediaSnapshot::default();
     };
@@ -203,13 +210,53 @@ pub fn poll_media(
         })
         .unwrap_or((0.0, 0.0));
 
-    let key = format!("{}|{}|{}", app_id, title, artist);
-    if key != *cached_key {
-        *cached_key = key;
-        *cached_thumb = read_thumbnail(&current);
+    let key = format!("{}|{}|{}|{}", app_id, title, artist, album);
+    if title.is_empty() {
+        cache.key.clear();
+        cache.cur_hash = 0;
+        cache.retries_left = 0;
+        cache.thumb = None;
+    } else if key != cache.key {
+        if cache.cur_hash != 0 {
+            cache.prev_hash = cache.cur_hash;
+        }
+        cache.key = key;
+        cache.same_hash_polls = 0;
+        cache.retries_left = 10;
+        match read_thumbnail(&current) {
+            Some((b64, rgb, h)) if h != cache.prev_hash => {
+                cache.cur_hash = h;
+                cache.thumb = Some((b64, rgb));
+                cache.retries_left = 0;
+            }
+            Some(_) => {
+                // SMTC momentarily returned previous track's art; clear stale art and retry on next polls
+                cache.same_hash_polls = 1;
+                cache.thumb = None;
+            }
+            None => {
+                cache.thumb = None;
+            }
+        }
+    } else if cache.retries_left > 0 {
+        cache.retries_left -= 1;
+        if let Some((b64, rgb, h)) = read_thumbnail(&current) {
+            if h != cache.prev_hash {
+                cache.cur_hash = h;
+                cache.thumb = Some((b64, rgb));
+                cache.retries_left = 0;
+            } else {
+                cache.same_hash_polls = cache.same_hash_polls.saturating_add(1);
+                // After ~2s of identical bytes, likely a genuine same-album track — show it while still watching a few polls
+                if cache.same_hash_polls >= 3 {
+                    cache.cur_hash = h;
+                    cache.thumb = Some((b64, rgb));
+                }
+            }
+        }
     }
 
-    let (thumbnail_b64, accent_rgb) = match cached_thumb {
+    let (thumbnail_b64, accent_rgb) = match &cache.thumb {
         Some((t, rgb)) => (Some(t.clone()), *rgb),
         None => (None, [56, 189, 248]),
     };

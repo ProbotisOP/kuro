@@ -2806,12 +2806,37 @@ fn render_sub_settings(d: &mut D2dRenderer, st: &mut UiState, b: RectF, pal: &Pa
         Action::ToggleAutoHideFs,
     );
 
+    draw_btn(
+        d,
+        st,
+        RectF::new(card.x + 16.0, card.y + 220.0, 186.0, 26.0),
+        if st.prefs.hide_while_playing {
+            "Hide While Playing: ON"
+        } else {
+            "Hide While Playing: OFF"
+        },
+        if st.prefs.hide_while_playing {
+            pal.amber.with_alpha(0.24)
+        } else {
+            pal.bg_chip
+        },
+        pal.bg_card_hover,
+        if st.prefs.hide_while_playing {
+            pal.amber
+        } else {
+            pal.ink_muted
+        },
+        9.0,
+        FontSlot::Micro,
+        Action::ToggleHideWhilePlaying,
+    );
+
     d.draw_text(
         &format!(
             "Kuro Native v0.2  •  Direct2D  •  RAM: {:.1} MB  •  Hotkey: Ctrl+Alt+Space",
             st.self_ram_mb
         ),
-        RectF::new(card.x + 16.0, card.y + 244.0, card.w - 130.0, 22.0),
+        RectF::new(card.x + 16.0, card.y + 260.0, card.w - 130.0, 22.0),
         FontSlot::Micro,
         pal.green,
     );
@@ -2819,7 +2844,7 @@ fn render_sub_settings(d: &mut D2dRenderer, st: &mut UiState, b: RectF, pal: &Pa
     draw_btn(
         d,
         st,
-        RectF::new(card.x + card.w - 108.0, card.y + 240.0, 92.0, 28.0),
+        RectF::new(card.x + card.w - 108.0, card.y + 256.0, 92.0, 28.0),
         "Quit Kuro",
         pal.red.with_alpha(0.22),
         pal.red.with_alpha(0.38),
