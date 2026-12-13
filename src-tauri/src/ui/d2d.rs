@@ -1,8 +1,12 @@
+use super::backdrop::BackdropManager;
+use super::liquid_glass::{
+    BackdropMode as GlassBackdropMode, GlassDrawParams, LiquidGlassRenderer,
+};
 use super::{RectF, Rgba, CANVAS_H, CANVAS_W};
 use base64::Engine;
 use std::collections::HashMap;
 use windows::core::{Interface, PCWSTR};
-use windows::Win32::Foundation::{HMODULE, HWND};
+use windows::Win32::Foundation::{HMODULE, HWND, POINT, RECT};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED,
     D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_CLOSED, D2D1_FIGURE_END_OPEN, D2D1_GRADIENT_STOP,
@@ -22,7 +26,8 @@ use windows::Win32::Graphics::Direct2D::{
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
+    D3D11CreateDevice, ID3D11Device, ID3D11DeviceContext, ID3D11RenderTargetView, ID3D11Texture2D,
+    D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_SDK_VERSION,
 };
 use windows::Win32::Graphics::DirectComposition::{
     DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget, IDCompositionVisual,
@@ -40,14 +45,21 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    IDXGIDevice, IDXGIFactory2, IDXGISurface, IDXGISwapChain1, DXGI_SCALING_STRETCH,
+    IDXGIDevice, IDXGIDevice3, IDXGIFactory2, IDXGISurface, IDXGISwapChain1, DXGI_SCALING_STRETCH,
     DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+};
+use windows::Win32::Graphics::Gdi::{
+    ClientToScreen, GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
     WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
 };
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
+use windows::Win32::UI::WindowsAndMessaging::{
+    SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE,
+};
 use windows::Foundation::Numerics::Matrix3x2;
 
 fn wide(s: &str) -> Vec<u16> {
@@ -77,8 +89,68 @@ pub enum FontSlot {
     CaptionWrap,// 10.5 wrapped multi-line (for full notification messages)
 }
 
+fn primary_monitor_rect() -> RECT {
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            mi.rcMonitor
+        } else {
+            RECT { left: 0, top: 0, right: 1920, bottom: 1080 }
+        }
+    }
+}
+
+fn monitor_rect_for_hwnd(hwnd: HWND) -> RECT {
+    unsafe {
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            mi.rcMonitor
+        } else {
+            primary_monitor_rect()
+        }
+    }
+}
+
+unsafe fn make_grad_brush(
+    dc: &ID2D1DeviceContext,
+    stops: &[(f32, f32, f32, f32, f32)],
+) -> windows::core::Result<ID2D1LinearGradientBrush> {
+    let raw: Vec<D2D1_GRADIENT_STOP> = stops
+        .iter()
+        .map(|&(pos, r, g, b, a)| D2D1_GRADIENT_STOP {
+            position: pos,
+            color: D2D1_COLOR_F { r, g, b, a },
+        })
+        .collect();
+    let coll = ID2D1RenderTarget::CreateGradientStopCollection(
+        dc,
+        &raw,
+        D2D1_GAMMA_2_2,
+        D2D1_EXTEND_MODE_CLAMP,
+    )?;
+    let props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+        startPoint: D2D_POINT_2F { x: 0.0, y: 0.0 },
+        endPoint: D2D_POINT_2F { x: 0.0, y: 1.0 },
+    };
+    dc.CreateLinearGradientBrush(&props, None, &coll)
+}
+
 pub struct D2dRenderer {
-    _d3d: ID3D11Device,
+    hwnd: HWND,
+    d3d: ID3D11Device,
+    d3d_ctx: ID3D11DeviceContext,
+    rtv: Option<ID3D11RenderTargetView>,
+    liquid_glass: Option<LiquidGlassRenderer>,
+    backdrop: BackdropManager,
+    capture_excluded: bool,
     pub factory: ID2D1Factory1,
     _d2d_device: ID2D1Device,
     pub dc: ID2D1DeviceContext,
@@ -90,6 +162,8 @@ pub struct D2dRenderer {
     dwrite: IDWriteFactory,
     wic: Option<IWICImagingFactory>,
     brush: ID2D1SolidColorBrush,
+    lg_panel_fill: ID2D1LinearGradientBrush,
+    lg_rim_stroke: ID2D1LinearGradientBrush,
     pub round_stroke: ID2D1StrokeStyle,
     fonts: HashMap<(FontSlot, u8), IDWriteTextFormat>,
     pub dpi_scale: f32,
@@ -106,6 +180,7 @@ impl D2dRenderer {
             let phys_h = (CANVAS_H * dpi_scale).round().max(1.0) as u32;
 
             let mut d3d_opt: Option<ID3D11Device> = None;
+            let mut ctx_opt: Option<ID3D11DeviceContext> = None;
             let res = D3D11CreateDevice(
                 None,
                 D3D_DRIVER_TYPE_HARDWARE,
@@ -115,7 +190,7 @@ impl D2dRenderer {
                 D3D11_SDK_VERSION,
                 Some(&mut d3d_opt),
                 None,
-                None,
+                Some(&mut ctx_opt),
             );
             if res.is_err() {
                 D3D11CreateDevice(
@@ -127,10 +202,11 @@ impl D2dRenderer {
                     D3D11_SDK_VERSION,
                     Some(&mut d3d_opt),
                     None,
-                    None,
+                    Some(&mut ctx_opt),
                 )?;
             }
             let d3d = d3d_opt.unwrap();
+            let d3d_ctx = ctx_opt.unwrap();
             let dxgi_device: IDXGIDevice = d3d.cast()?;
             let adapter = dxgi_device.GetAdapter()?;
             let dxgi_factory: IDXGIFactory2 = adapter.GetParent()?;
@@ -152,6 +228,7 @@ impl D2dRenderer {
                 Flags: 0,
             };
             let swap_chain = dxgi_factory.CreateSwapChainForComposition(&dxgi_device, &desc, None)?;
+            let rtv = Self::bind_rtv(&d3d, &swap_chain);
 
             let factory: ID2D1Factory1 =
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
@@ -174,6 +251,24 @@ impl D2dRenderer {
                 CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok();
 
             let brush = dc.CreateSolidColorBrush(&d2d_color(Rgba::new(1.0, 1.0, 1.0, 1.0)), None)?;
+            // ChalzDock optical Liquid Glass multi-stop Fresnel gradient brushes (GPL-3.0)
+            let lg_panel_fill = make_grad_brush(
+                &dc,
+                &[
+                    (0.00, 0.92, 0.95, 1.0, 0.16),
+                    (0.50, 0.14, 0.18, 0.26, 0.24),
+                    (1.00, 0.85, 0.92, 1.0, 0.10),
+                ],
+            )?;
+            let lg_rim_stroke = make_grad_brush(
+                &dc,
+                &[
+                    (0.00, 1.0, 1.0, 1.0, 0.68),
+                    (0.35, 0.94, 0.97, 1.0, 0.28),
+                    (0.70, 0.90, 0.95, 1.0, 0.18),
+                    (1.00, 0.96, 0.98, 1.0, 0.44),
+                ],
+            )?;
             let round_stroke = factory.CreateStrokeStyle(
                 &D2D1_STROKE_STYLE_PROPERTIES1 {
                     startCap: D2D1_CAP_STYLE_ROUND,
@@ -186,8 +281,17 @@ impl D2dRenderer {
                 None,
             )?;
 
+            let liquid_glass = LiquidGlassRenderer::new(&d3d).ok();
+            let backdrop = BackdropManager::new(primary_monitor_rect());
+
             let mut r = Self {
-                _d3d: d3d,
+                hwnd,
+                d3d,
+                d3d_ctx,
+                rtv,
+                liquid_glass,
+                backdrop,
+                capture_excluded: false,
                 factory,
                 _d2d_device: d2d_device,
                 dc,
@@ -199,6 +303,8 @@ impl D2dRenderer {
                 dwrite,
                 wic,
                 brush,
+                lg_panel_fill,
+                lg_rim_stroke,
                 round_stroke: round_stroke.into(),
                 fonts: HashMap::new(),
                 dpi_scale,
@@ -209,6 +315,205 @@ impl D2dRenderer {
             };
             r.init_fonts();
             Ok(r)
+        }
+    }
+
+    unsafe fn bind_rtv(
+        d3d: &ID3D11Device,
+        swap_chain: &IDXGISwapChain1,
+    ) -> Option<ID3D11RenderTargetView> {
+        let tex: ID3D11Texture2D = swap_chain.GetBuffer(0).ok()?;
+        let mut rtv = None;
+        d3d.CreateRenderTargetView(&tex, None, Some(&mut rtv)).ok()?;
+        rtv
+    }
+
+    pub fn set_capture_excluded(&mut self, excluded: bool) {
+        if self.capture_excluded == excluded {
+            return;
+        }
+        self.capture_excluded = excluded;
+        let affinity = if excluded {
+            WDA_EXCLUDEFROMCAPTURE
+        } else {
+            WDA_NONE
+        };
+        unsafe {
+            let _ = SetWindowDisplayAffinity(self.hwnd, affinity);
+        }
+    }
+
+    pub fn poll_live_backdrop(&mut self) -> bool {
+        self.backdrop.poll_live_frame(&self.d3d, &self.d3d_ctx)
+    }
+
+    pub fn release_live_backdrop(&mut self) {
+        if self.backdrop.release_live() {
+            unsafe {
+                self.d3d_ctx.Flush();
+                if let Ok(dxgi3) = self.d3d.cast::<IDXGIDevice3>() {
+                    dxgi3.Trim();
+                }
+            }
+        }
+    }
+
+    pub fn on_display_changed(&mut self) {
+        let bounds = monitor_rect_for_hwnd(self.hwnd);
+        if self.backdrop.on_display_changed(bounds) {
+            unsafe {
+                self.d3d_ctx.Flush();
+            }
+        }
+    }
+
+    fn client_origin_px(&self) -> (i32, i32) {
+        let mut pt = POINT { x: 0, y: 0 };
+        unsafe {
+            let _ = ClientToScreen(self.hwnd, &mut pt);
+        }
+        (pt.x, pt.y)
+    }
+
+    /// ChalzDock Smoked Black Glass rounded surface (4-ring soft GPU drop shadow + neutral smoked obsidian + hairline silver rim).
+    pub fn draw_smoked_glass_shell(&self, r: RectF, rad: f32, draw_shadow: bool) {
+        if draw_shadow {
+            for i in (1..=4).rev() {
+                let spread = i as f32 * 2.6;
+                let y_off = i as f32 * 1.3;
+                let alpha = 0.095 * (5 - i) as f32 / 4.0;
+                self.fill_rrect(
+                    RectF::new(
+                        r.x - spread,
+                        r.y - spread * 0.35 + y_off,
+                        r.w + spread * 2.0,
+                        r.h + spread * 1.45 + y_off,
+                    ),
+                    rad + spread * 0.55,
+                    Rgba::new(0.0, 0.0, 0.0, alpha),
+                );
+            }
+        }
+        self.fill_rrect(r, rad, Rgba::new(0.055, 0.058, 0.064, 0.94));
+    }
+
+    /// ChalzDock Optical Liquid Glass shell: D3D11 HLSL Snell refraction + RGB chromatic dispersion + Vogel-disc frost over live DXGI desktop.
+    pub fn draw_liquid_glass_shell(
+        &self,
+        r: RectF,
+        rad: f32,
+        role_id: f32,
+        accent: Rgba,
+        draw_shadow: bool,
+    ) {
+        if draw_shadow {
+            for i in (1..=4).rev() {
+                let spread = i as f32 * 2.5;
+                let y_off = i as f32 * 1.3;
+                let alpha = 0.072 * (5 - i) as f32 / 4.0;
+                self.fill_rrect(
+                    RectF::new(
+                        r.x - spread,
+                        r.y - spread * 0.35 + y_off,
+                        r.w + spread * 2.0,
+                        r.h + spread * 1.45 + y_off,
+                    ),
+                    rad + spread * 0.55,
+                    Rgba::new(0.0, 0.0, 0.0, alpha),
+                );
+            }
+        }
+
+        if let (Some(lg), Some(rtv)) = (&self.liquid_glass, &self.rtv) {
+            let dpi = self.dpi_scale.max(0.5);
+            let rect_px = [r.x * dpi, r.y * dpi, (r.x + r.w) * dpi, (r.y + r.h) * dpi];
+            let (ox, oy) = self.client_origin_px();
+            let center_px = (
+                ox + ((rect_px[0] + rect_px[2]) * 0.5).round() as i32,
+                oy + ((rect_px[1] + rect_px[3]) * 0.5).round() as i32,
+            );
+            let fallback_bounds = monitor_rect_for_hwnd(self.hwnd);
+            let (backdrop_srv, monitor_bounds, backdrop_mode) =
+                match self.backdrop.active_live_backdrop(center_px) {
+                    Some((srv, bounds)) => (Some(srv), bounds, GlassBackdropMode::Desktop),
+                    None => (None, fallback_bounds, GlassBackdropMode::None),
+                };
+
+            let params = GlassDrawParams {
+                rect_px,
+                rt_size_px: (self.phys_w, self.phys_h),
+                origin_screen_px: (ox as f32, oy as f32),
+                monitor_bounds,
+                radius_px: rad * dpi,
+                dpi_scale: dpi,
+                refraction: 0.72,
+                dispersion: 0.45,
+                frost: 0.42,
+                tint: 0.92,
+                role_id,
+                hovered: 0.0,
+                bulge_x_px: 0.0,
+                bulge_sigma_px: 32.0,
+                bulge_amp_px: 0.0,
+                bulge_vertical: false,
+                opacity: 1.0,
+                accent_rgb: [accent.r, accent.g, accent.b],
+                accent_strength: 0.22,
+                backdrop_mode,
+            };
+
+            unsafe {
+                if self.dc.EndDraw(None, None).is_ok() {
+                    lg.draw(&self.d3d_ctx, rtv, backdrop_srv, &params);
+                    self.dc.BeginDraw();
+                    return;
+                }
+                self.dc.BeginDraw();
+            }
+        }
+
+        // Direct2D Fresnel Liquid Glass fallback when HLSL/backdrop is unavailable
+        self.fill_rrect(r, rad, Rgba::new(0.06, 0.085, 0.135, 0.48));
+        unsafe {
+            self.lg_panel_fill
+                .SetStartPoint(D2D_POINT_2F { x: r.x, y: r.y });
+            self.lg_panel_fill
+                .SetEndPoint(D2D_POINT_2F { x: r.x, y: r.y + r.h });
+            self.lg_panel_fill.SetOpacity(0.90);
+            let rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: r.x,
+                    top: r.y,
+                    right: r.x + r.w,
+                    bottom: r.y + r.h,
+                },
+                radiusX: rad,
+                radiusY: rad,
+            };
+            self.dc.FillRoundedRectangle(&rr, &self.lg_panel_fill);
+        }
+    }
+
+    pub fn draw_glass_rim(&self, r: RectF, rad: f32, width: f32, opacity: f32) {
+        unsafe {
+            self.lg_rim_stroke
+                .SetStartPoint(D2D_POINT_2F { x: r.x, y: r.y });
+            self.lg_rim_stroke.SetEndPoint(D2D_POINT_2F {
+                x: r.x + r.w,
+                y: r.y + r.h,
+            });
+            self.lg_rim_stroke.SetOpacity(opacity.clamp(0.0, 1.0));
+            let rr = D2D1_ROUNDED_RECT {
+                rect: D2D_RECT_F {
+                    left: r.x + 0.6,
+                    top: r.y + 0.6,
+                    right: r.x + r.w - 0.6,
+                    bottom: r.y + r.h - 0.6,
+                },
+                radiusX: (rad - 0.6).max(0.0),
+                radiusY: (rad - 0.6).max(0.0),
+            };
+            self.dc.DrawRoundedRectangle(&rr, &self.lg_rim_stroke, width, None);
         }
     }
 
@@ -244,12 +549,14 @@ impl D2dRenderer {
         self.phys_h = (CANVAS_H * dpi_scale).round().max(1.0) as u32;
         unsafe {
             self.dc.SetTarget(None);
-            // Replace target_bmp with temporary release before ResizeBuffers
+            self.rtv = None;
+            // Release backbuffer references before ResizeBuffers
             if self
                 .swap_chain
                 .ResizeBuffers(2, self.phys_w, self.phys_h, DXGI_FORMAT_B8G8R8A8_UNORM, windows::Win32::Graphics::Dxgi::DXGI_SWAP_CHAIN_FLAG(0))
                 .is_ok()
             {
+                self.rtv = Self::bind_rtv(&self.d3d, &self.swap_chain);
                 if let Ok(bmp) = Self::bind_backbuffer(&self.dc, &self.swap_chain, dpi_scale) {
                     self._target_bmp = bmp;
                     let _ = self.dcomp.Commit();

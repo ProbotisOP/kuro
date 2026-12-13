@@ -122,60 +122,55 @@ pub fn render_frame(d: &mut D2dRenderer, st: &mut UiState) {
     let rad = st.r_spring.value;
     let flush_top = pill.y <= 1.0 && st.prefs.idle_style != IdleStyle::Island;
 
-    // 1. Soft outer shadow halo
-    if st.mode != ShellMode::Dormant || st.prefs.idle_style != IdleStyle::SlimBar || st.has_live_activity() {
-        for i in 1..=3 {
-            let spread = i as f32 * 3.0;
-            let sr = RectF::new(
-                pill.x - spread * 0.5,
-                pill.y + spread * 0.35,
-                pill.w + spread,
-                pill.h + spread * 0.85,
-            );
-            let alpha = (0.20 / i as f32) * if pal.is_light { 0.55 } else { 1.0 };
-            d.fill_rrect(sr, rad + spread * 0.4, Rgba::new(0.0, 0.0, 0.0, alpha));
-        }
-    }
+    let draw_shadow = st.mode != ShellMode::Dormant
+        || st.prefs.idle_style != IdleStyle::SlimBar
+        || st.has_live_activity();
 
-    // 2. Shell body (flush top notch ears or floating pill)
+    // 1 & 2. Shell body: ChalzDock Optical Liquid Glass (HLSL), Smoked Obsidian, or Porcelain Light
     let tucked = st.is_tucked();
     let shell_rect = if flush_top {
         RectF::new(pill.x, -rad.min(18.0), pill.w, pill.h + rad.min(18.0))
     } else {
         pill
     };
-    if flush_top && !tucked && (st.prefs.idle_style == IdleStyle::Notch || st.mode != ShellMode::Dormant) {
-        d.draw_notch_ears(pill, 11.0, pal.bg);
-    }
-    d.fill_rrect(shell_rect, rad, pal.bg);
-
-    // Liquid Glass specular refraction & caustic sheen
     if pal.is_glass {
-        d.fill_rrect_gradient(
-            shell_rect,
-            rad,
-            Rgba::new(1.0, 1.0, 1.0, 0.17),
-            Rgba::new(0.45, 0.65, 1.0, 0.04),
-            true,
-        );
-        // Inner top glass highlight strip
-        d.fill_rrect(
-            RectF::new(pill.x + 14.0, pill.y + 1.5, (pill.w - 28.0).max(8.0), 2.0),
-            1.0,
-            Rgba::new(1.0, 1.0, 1.0, 0.28),
-        );
-    } else if st.media.is_playing && st.mode != ShellMode::Dormant {
-        // Subtle ambient media accent tint
-        d.fill_rrect_gradient(
-            shell_rect,
-            rad,
-            pal.accent.with_alpha(0.14),
-            Rgba::new(0.0, 0.0, 0.0, 0.0),
-            false,
-        );
+        let role_id = if st.mode == ShellMode::Panel { 2.0 } else { 1.0 };
+        d.draw_liquid_glass_shell(shell_rect, rad, role_id, pal.accent, draw_shadow);
+    } else if !pal.is_light {
+        if flush_top && !tucked && (st.prefs.idle_style == IdleStyle::Notch || st.mode != ShellMode::Dormant) {
+            d.draw_notch_ears(pill, 11.0, pal.bg);
+        }
+        d.draw_smoked_glass_shell(shell_rect, rad, draw_shadow);
+        if st.media.is_playing && st.mode != ShellMode::Dormant {
+            d.fill_rrect_gradient(
+                shell_rect,
+                rad,
+                pal.accent.with_alpha(0.14),
+                Rgba::new(0.0, 0.0, 0.0, 0.0),
+                false,
+            );
+        }
+    } else {
+        if draw_shadow {
+            for i in 1..=3 {
+                let spread = i as f32 * 3.0;
+                let sr = RectF::new(
+                    pill.x - spread * 0.5,
+                    pill.y + spread * 0.35,
+                    pill.w + spread,
+                    pill.h + spread * 0.85,
+                );
+                let alpha = (0.11 / i as f32);
+                d.fill_rrect(sr, rad + spread * 0.4, Rgba::new(0.0, 0.0, 0.0, alpha));
+            }
+        }
+        if flush_top && !tucked && (st.prefs.idle_style == IdleStyle::Notch || st.mode != ShellMode::Dormant) {
+            d.draw_notch_ears(pill, 11.0, pal.bg);
+        }
+        d.fill_rrect(shell_rect, rad, pal.bg);
     }
 
-    // Crisp specular rim border (pulse severity / amber timer / green approval)
+    // Crisp specular rim border (pulse severity / amber timer / green approval / Fresnel Liquid Glass)
     let pulse_col = st.pulse_banner.as_ref().and_then(|(p, t)| {
         if *t > Instant::now() {
             Some(match p.severity {
@@ -188,20 +183,19 @@ pub fn render_frame(d: &mut D2dRenderer, st: &mut UiState) {
             None
         }
     });
-    let border_col = if let Some(pc) = pulse_col {
-        pc.with_alpha(0.75)
+    if let Some(pc) = pulse_col {
+        d.stroke_rrect(shell_rect, rad, 1.25, pc.with_alpha(0.78));
     } else if st.music_toast.map(|t| t > Instant::now()).unwrap_or(false) {
-        pal.accent.with_alpha(0.72)
+        d.stroke_rrect(shell_rect, rad, 1.25, pal.accent.with_alpha(0.72));
     } else if !st.agents.approvals.is_empty() {
-        pal.green.with_alpha(0.75)
+        d.stroke_rrect(shell_rect, rad, 1.25, pal.green.with_alpha(0.78));
     } else if st.timer_remaining_secs().is_some() {
-        pal.amber.with_alpha(0.75)
+        d.stroke_rrect(shell_rect, rad, 1.25, pal.amber.with_alpha(0.78));
     } else if pal.is_glass {
-        pal.rim_top
+        d.draw_glass_rim(shell_rect, rad, 1.25, 0.92);
     } else {
-        pal.border
-    };
-    d.stroke_rrect(shell_rect, rad, if pal.is_glass { 1.25 } else { 1.0 }, border_col);
+        d.stroke_rrect(shell_rect, rad, 1.0, pal.border);
+    }
 
     // 3. Clip interior cleanly to pill bounds
     d.push_clip(pill);

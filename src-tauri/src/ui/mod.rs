@@ -1,5 +1,7 @@
+pub mod backdrop;
 pub mod d2d;
 pub mod glyphs;
+pub mod liquid_glass;
 pub mod render;
 
 use crate::agent_server::AgentsSnapshot;
@@ -205,15 +207,16 @@ impl Palette {
         };
         match theme {
             SurfaceTheme::Obsidian => Self {
-                bg: Rgba::from_rgb(7, 8, 11, 0.96),
-                bg_card: Rgba::from_rgb(19, 21, 28, 0.94),
-                bg_card_hover: Rgba::from_rgb(28, 31, 41, 0.98),
-                bg_chip: Rgba::from_rgb(31, 35, 46, 0.92),
-                border: Rgba::new(1.0, 1.0, 1.0, 0.12),
-                rim_top: Rgba::new(1.0, 1.0, 1.0, 0.22),
-                ink: Rgba::from_rgb(245, 247, 252, 1.0),
-                ink_muted: Rgba::from_rgb(162, 169, 184, 1.0),
-                ink_dim: Rgba::from_rgb(112, 119, 134, 1.0),
+                // Pure neutral Smoked Obsidian glass (adapted from ChalzDock aesthetic)
+                bg: Rgba::new(0.055, 0.058, 0.064, 0.94),
+                bg_card: Rgba::new(0.095, 0.100, 0.115, 0.86),
+                bg_card_hover: Rgba::new(0.145, 0.152, 0.172, 0.94),
+                bg_chip: Rgba::new(0.16, 0.17, 0.20, 0.84),
+                border: Rgba::new(1.0, 1.0, 1.0, 0.14),
+                rim_top: Rgba::new(1.0, 1.0, 1.0, 0.28),
+                ink: Rgba::from_rgb(246, 248, 252, 1.0),
+                ink_muted: Rgba::from_rgb(168, 174, 188, 1.0),
+                ink_dim: Rgba::from_rgb(118, 124, 138, 1.0),
                 accent,
                 green: Rgba::from_rgb(52, 211, 153, 1.0),
                 amber: Rgba::from_rgb(251, 191, 36, 1.0),
@@ -224,15 +227,16 @@ impl Palette {
                 is_glass: false,
             },
             SurfaceTheme::Glass => Self {
-                bg: Rgba::from_rgb(16, 20, 29, 0.78),
-                bg_card: Rgba::new(1.0, 1.0, 1.0, 0.085),
-                bg_card_hover: Rgba::new(1.0, 1.0, 1.0, 0.14),
-                bg_chip: Rgba::new(1.0, 1.0, 1.0, 0.13),
-                border: Rgba::new(1.0, 1.0, 1.0, 0.24),
-                rim_top: Rgba::new(1.0, 1.0, 1.0, 0.44),
-                ink: Rgba::from_rgb(250, 252, 255, 1.0),
-                ink_muted: Rgba::from_rgb(198, 208, 224, 0.95),
-                ink_dim: Rgba::from_rgb(154, 166, 188, 0.85),
+                // Optical Liquid Glass (HLSL Snell refraction + frosted inner bento cards)
+                bg: Rgba::new(0.06, 0.085, 0.135, 0.44),
+                bg_card: Rgba::new(0.05, 0.07, 0.11, 0.34),
+                bg_card_hover: Rgba::new(1.0, 1.0, 1.0, 0.15),
+                bg_chip: Rgba::new(1.0, 1.0, 1.0, 0.14),
+                border: Rgba::new(1.0, 1.0, 1.0, 0.30),
+                rim_top: Rgba::new(1.0, 1.0, 1.0, 0.62),
+                ink: Rgba::from_rgb(252, 253, 255, 1.0),
+                ink_muted: Rgba::from_rgb(212, 222, 238, 0.96),
+                ink_dim: Rgba::from_rgb(166, 180, 202, 0.88),
                 accent,
                 green: Rgba::from_rgb(52, 211, 153, 1.0),
                 amber: Rgba::from_rgb(251, 191, 36, 1.0),

@@ -10,7 +10,7 @@
     <a href="https://github.com/ProbotisOP/kuro/releases/latest"><img src="https://img.shields.io/badge/Download-Kuro.exe_(2.2_MB)-2563eb?style=flat-square" alt="Download" /></a>
     <img src="https://img.shields.io/badge/Engine-Pure_Rust_%2B_Direct2D-f97316?style=flat-square" alt="Pure Rust" />
     <img src="https://img.shields.io/badge/WebView2-0_Processes-34d399?style=flat-square" alt="Zero WebView2" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-6c7280?style=flat-square" alt="MIT License" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-6c7280?style=flat-square" alt="GPL-3.0 License" /></a>
   </p>
 
   <br/>
@@ -104,7 +104,8 @@ cargo build --release
 ---
 
 <div align="center">
-  <p>Built by <a href="https://github.com/ProbotisOP"><strong>ProbotisOP</strong></a></p>
+  <p>Built by <a href="https://github.com/ProbotisOP"><strong>ProbotisOP</strong></a> · Licensed under <a href="LICENSE"><strong>GNU GPL-3.0</strong></a></p>
+  <p>Optical Liquid Glass HLSL shader, DXGI live desktop backdrop &amp; Smoked Obsidian glass rendering adapted from <a href="https://github.com/chals1029/ChalzDock"><strong>ChalzDock</strong></a> (GPL-3.0).</p>
   <p>
     <a href="https://github.com/ProbotisOP">GitHub</a> ·
     <a href="https://x.com/ProbotisOP">X (@ProbotisOP)</a> ·

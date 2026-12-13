@@ -252,8 +252,8 @@ impl Runtime {
             self.set_anim_rate(8);
             return;
         }
-        // Keep the tucked idle hairline gently alive at low-CPU 30fps breathing
-        if self.ui.is_tucked() {
+        // Keep the tucked idle hairline (or live optical Liquid Glass backdrop) gently alive at low-CPU 30fps
+        if self.ui.is_tucked() || self.ui.prefs.theme == SurfaceTheme::Glass {
             self.set_anim_rate(33);
             return;
         }
@@ -749,6 +749,14 @@ impl Runtime {
             Action::SetTheme(theme) => {
                 self.ui.prefs.theme = theme;
                 self.ui.prefs.save(&self.dir);
+                if theme == SurfaceTheme::Glass {
+                    self.renderer.set_capture_excluded(true);
+                    let _ = self.renderer.poll_live_backdrop();
+                    self.ensure_anim();
+                } else {
+                    self.renderer.release_live_backdrop();
+                    self.renderer.set_capture_excluded(false);
+                }
             }
             Action::SetIdleStyle(style) => {
                 self.ui.prefs.idle_style = style;
@@ -1252,10 +1260,16 @@ impl Runtime {
             self.ui.breath_phase = (self.ui.breath_phase + dt * speed) % std::f32::consts::TAU;
         }
 
+        let glass_updated = if self.ui.prefs.theme == SurfaceTheme::Glass {
+            self.renderer.poll_live_backdrop()
+        } else {
+            false
+        };
+
         let moving = self.ui.step_springs(dt);
         let tuck_glow = self.ui.tuck_anim_start.is_some();
         let breathing = self.ui.is_tucked();
-        if moving || self.dirty || tuck_glow || breathing || self.ui.media.is_playing {
+        if moving || self.dirty || tuck_glow || breathing || self.ui.media.is_playing || glass_updated {
             self.render_now();
         }
         if !moving {
@@ -1630,6 +1644,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             RT.with(|cell| {
                 if let Some(rt) = cell.borrow_mut().as_mut() {
                     rt.win.recenter_primary();
+                    rt.renderer.on_display_changed();
                     rt.render_now();
                 }
             });
@@ -1778,7 +1793,11 @@ pub fn run() {
     win.init_hwnd(hwnd.0 as isize, dpi_scale as f64);
     add_tray_icon(hwnd);
 
-    let renderer = D2dRenderer::new(hwnd, dpi_scale).expect("init Direct2D + DirectComposition");
+    let mut renderer = D2dRenderer::new(hwnd, dpi_scale).expect("init Direct2D + DirectComposition");
+    if prefs.theme == SurfaceTheme::Glass {
+        renderer.set_capture_excluded(true);
+        let _ = renderer.poll_live_backdrop();
+    }
     let (bg_tx, bg_rx) = unbounded::<BgMsg>();
     let pulses_enabled = Arc::new(AtomicBool::new(prefs.live_pulses));
     let last_audio_default = audio::list_output_devices()
@@ -1997,7 +2016,7 @@ pub fn run() {
         dirty: true,
     };
     rt.render_now();
-    if rt.ui.is_tucked() {
+    if rt.ui.is_tucked() || rt.ui.prefs.theme == SurfaceTheme::Glass {
         rt.set_anim_rate(33);
     }
 
