@@ -15,9 +15,7 @@
 
   <br/>
 
-  <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3">
-    <img src="docs/assets/readme-hero.jpg" alt="Watch Kuro Real Windows 11 Demo on Loom" width="100%" />
-  </a>
+  <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3">  </a>
   <p>
     <strong>▶ <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3">Watch the Real Windows 11 Demo on Loom (100s unedited)</a></strong> ·
     <a href="https://probotisop.github.io/kuro/">Live Interactive Website →</a>
