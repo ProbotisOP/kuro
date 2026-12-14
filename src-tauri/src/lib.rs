@@ -41,15 +41,22 @@ use ui::{
 };
 use updater::{ReleaseInfo, UpdateState};
 use win32_window::WindowController;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows::core::{PCWSTR, PWSTR};
+use windows::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HINSTANCE, HWND, LPARAM, LRESULT,
+    POINT, RECT, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::Win32::System::Threading::{
+    CreateMutexW, GetCurrentProcess, GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW,
+    ReleaseMutex, TerminateProcess, WaitForSingleObject, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+};
 use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
@@ -61,13 +68,14 @@ use windows::Win32::UI::Shell::{
     NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowRect, KillTimer, LoadCursorW, LoadIconW,
-    LoadImageW, PostMessageW, PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetTimer,
-    SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HICON,
-    HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING,
-    MSG, SM_CXICON, SM_CXSMICON, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-    WM_APP, WM_CHAR, WM_COMMAND, WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, FindWindowExW, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowRect,
+    GetWindowThreadProcessId, KillTimer, LoadCursorW, LoadIconW, LoadImageW, PostMessageW,
+    PostQuitMessage, RegisterClassExW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+    TrackPopupMenu, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HICON, HWND_TOPMOST, IDC_ARROW,
+    IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING, MSG, SM_CXICON,
+    SM_CXSMICON, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP,
+    WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED,
     WM_DROPFILES, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
     WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
@@ -76,6 +84,9 @@ use workspaces::{WorkspacePreset, WorkspaceStore};
 
 const WM_APP_WAKE: u32 = WM_APP + 1;
 const WM_APP_TRAY: u32 = WM_APP + 2;
+const WM_APP_SHOW_PANEL: u32 = WM_APP + 3;
+const KURO_WINDOW_CLASS: &str = "KuroNativeNotchClass";
+const SINGLE_INSTANCE_MUTEX: &str = "Local\\KuroDynamicNotchSingleInstance";
 const TIMER_ANIM: usize = 1;
 const TIMER_CLOCK: usize = 2;
 
@@ -169,6 +180,126 @@ thread_local! {
 
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+struct SingleInstanceGuard(HANDLE);
+
+impl Drop for SingleInstanceGuard {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = ReleaseMutex(self.0);
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+fn process_exe_path(pid: u32) -> Option<String> {
+    unsafe {
+        let proc_h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = vec![0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(proc_h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let _ = CloseHandle(proc_h);
+        if ok && len > 0 {
+            Some(String::from_utf16_lossy(&buf[..len as usize]))
+        } else {
+            None
+        }
+    }
+}
+
+fn find_existing_kuro_windows() -> Vec<(HWND, u32)> {
+    let cls = wide(KURO_WINDOW_CLASS);
+    let my_pid = unsafe { GetCurrentProcessId() };
+    let mut out = Vec::new();
+    let mut prev = HWND::default();
+    unsafe {
+        for _ in 0..32 {
+            let Ok(h) = FindWindowExW(HWND::default(), prev, PCWSTR(cls.as_ptr()), PCWSTR::null()) else {
+                break;
+            };
+            if h.0.is_null() {
+                break;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            if pid != 0 && pid != my_pid {
+                out.push((h, pid));
+            }
+            prev = h;
+        }
+    }
+    out
+}
+
+/// Ensures strictly one Kuro instance runs:
+/// - Re-launching the exact same executable wakes the existing panel and exits.
+/// - Launching from a different path (e.g. a newly downloaded update) or when legacy duplicates exist
+///   gracefully closes older instances before acquiring the named single-instance mutex.
+fn acquire_single_instance() -> Option<SingleInstanceGuard> {
+    let cur_exe = std::env::current_exe()
+        .ok()
+        .map(|p| p.to_string_lossy().to_lowercase());
+    let existing = find_existing_kuro_windows();
+
+    if existing.len() == 1 {
+        let (h, pid) = existing[0];
+        let same_exe = cur_exe
+            .as_deref()
+            .zip(process_exe_path(pid).map(|p| p.to_lowercase()))
+            .map(|(a, b)| a == b)
+            .unwrap_or(false);
+        if same_exe {
+            unsafe {
+                let _ = PostMessageW(h, WM_APP_SHOW_PANEL, WPARAM(0), LPARAM(0));
+            }
+            return None;
+        }
+    }
+
+    if !existing.is_empty() {
+        let mut wait_handles: Vec<(u32, HANDLE)> = Vec::new();
+        for (h, pid) in &existing {
+            unsafe {
+                let _ = PostMessageW(*h, WM_CLOSE, WPARAM(0), LPARAM(0));
+                if let Ok(ph) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, *pid) {
+                    wait_handles.push((*pid, ph));
+                }
+            }
+        }
+        let deadline = Instant::now() + Duration::from_millis(900);
+        for (_, ph) in wait_handles {
+            let rem = deadline.saturating_duration_since(Instant::now()).as_millis() as u32;
+            unsafe {
+                let wr = WaitForSingleObject(ph, rem.min(900));
+                if wr != WAIT_OBJECT_0 {
+                    let _ = TerminateProcess(ph, 0);
+                    let _ = WaitForSingleObject(ph, 300);
+                }
+                let _ = CloseHandle(ph);
+            }
+        }
+    }
+
+    let name = wide(SINGLE_INSTANCE_MUTEX);
+    unsafe {
+        let Ok(h) = CreateMutexW(None, true, PCWSTR(name.as_ptr())) else {
+            return None;
+        };
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            let wr = WaitForSingleObject(h, 1200);
+            if wr != WAIT_OBJECT_0 && wr != WAIT_ABANDONED {
+                if let Some((eh, _)) = find_existing_kuro_windows().first() {
+                    let _ = PostMessageW(*eh, WM_APP_SHOW_PANEL, WPARAM(0), LPARAM(0));
+                }
+                let _ = CloseHandle(h);
+                return None;
+            }
+        }
+        Some(SingleInstanceGuard(h))
+    }
 }
 
 fn data_dir() -> PathBuf {
@@ -1875,6 +2006,19 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
+        WM_APP_SHOW_PANEL => {
+            RT.with(|cell| {
+                if let Some(rt) = cell.borrow_mut().as_mut() {
+                    rt.set_mode(ShellMode::Panel);
+                    rt.render_now();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_CLOSE => {
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
         WM_COMMAND => {
             let id = wparam.0 & 0xFFFF;
             RT.with(|cell| {
@@ -1903,7 +2047,9 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         MENU_TOGGLE_STARTUP => rt.handle_action(Action::ToggleStartup),
                         MENU_CHECK_UPDATES => rt.handle_action(Action::CheckForUpdates),
                         MENU_DOWNLOAD_UPDATE => rt.handle_action(Action::DownloadUpdate),
-                        MENU_QUIT => PostQuitMessage(0),
+                        MENU_QUIT => {
+                            let _ = DestroyWindow(hwnd);
+                        }
                         _ => {}
                     }
                     rt.render_now();
@@ -1962,6 +2108,10 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 }
 
 pub fn run() {
+    let Some(_instance_guard) = acquire_single_instance() else {
+        return;
+    };
+
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
@@ -1980,7 +2130,7 @@ pub fn run() {
     brightness::init_brightness_worker();
 
     // Register & create transparent DirectComposition top-center window
-    let class_name = wide("KuroNativeNotchClass");
+    let class_name = wide(KURO_WINDOW_CLASS);
     let title = wide("Kuro");
     let hwnd = unsafe {
         let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
