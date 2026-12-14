@@ -34,7 +34,7 @@ Set-ItemProperty -Path $RunKey -Name "Kuro" -Value "`"$ExePath`""
 $UninstKey = "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Kuro"
 New-Item -Path $UninstKey -Force | Out-Null
 Set-ItemProperty -Path $UninstKey -Name "DisplayName" -Value "Kuro Dynamic Notch"
-Set-ItemProperty -Path $UninstKey -Name "DisplayVersion" -Value "0.2.0"
+Set-ItemProperty -Path $UninstKey -Name "DisplayVersion" -Value "0.2.3"
 Set-ItemProperty -Path $UninstKey -Name "Publisher" -Value "ProbotisOP"
 Set-ItemProperty -Path $UninstKey -Name "InstallLocation" -Value $InstallDir
 Set-ItemProperty -Path $UninstKey -Name "DisplayIcon" -Value $ExePath

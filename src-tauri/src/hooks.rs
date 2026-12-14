@@ -19,8 +19,6 @@ pub enum HookEvent {
     VolumeDown,
     VolumeMute,
     ToggleDock,
-    ApproveTop,
-    DenyTop,
     CursorMove {
         x: i32,
         y: i32,
@@ -60,21 +58,9 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 }
                 let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
                 let alt = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
-                if ctrl && alt {
-                    if vk == 0x20 {
-                        let _ = tx.try_send(HookEvent::ToggleDock);
-                        return LRESULT(1);
-                    }
-                    if vk == 0x59 {
-                        // Ctrl+Alt+Y -> instant approve
-                        let _ = tx.try_send(HookEvent::ApproveTop);
-                        return LRESULT(1);
-                    }
-                    if vk == 0x4E {
-                        // Ctrl+Alt+N -> instant deny
-                        let _ = tx.try_send(HookEvent::DenyTop);
-                        return LRESULT(1);
-                    }
+                if ctrl && alt && vk == 0x20 {
+                    let _ = tx.try_send(HookEvent::ToggleDock);
+                    return LRESULT(1);
                 }
             }
         }

@@ -38,6 +38,7 @@ pub enum PulseAction {
     MuteMic,
     EndApp(String),
     RevealFile(String),
+    OpenUrl(String),
     OpenHome,
 }
 

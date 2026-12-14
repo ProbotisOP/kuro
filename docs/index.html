@@ -206,19 +206,22 @@
     .cinema-frame {
       position: relative;
       width: 100%;
-      aspect-ratio: 16 / 9.5;
+      aspect-ratio: 16 / 9;
       border-radius: 24px;
       overflow: hidden;
       background: #050608;
       border: 1px solid rgba(255, 255, 255, 0.14);
       box-shadow: 0 38px 96px rgba(0, 0, 0, 0.65);
     }
-    .cinema-frame iframe {
+    .cinema-frame iframe,
+    .cinema-frame video {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       border: 0;
+      object-fit: cover;
+      display: block;
     }
     .demo-chips {
       display: flex;
@@ -1091,7 +1094,7 @@
       .quick-cli code { min-width: 0; font-size: 12px; }
       .trailer-section, .exclusive-section, .desktop-section, .bento-section, .demo-section { padding: 64px 16px; }
       .dark-band-wrap { padding: 0 16px 64px; }
-      .cinema-frame { border-radius: 16px; aspect-ratio: 16 / 10; }
+      .cinema-frame { border-radius: 16px; aspect-ratio: 16 / 9; }
       .laptop-frame { border-radius: 16px; border-width: 3px; }
       .screen-notch { width: 92%; border-radius: 0 0 14px 14px; }
       .win-taskbar { height: 32px; padding: 4px 12px; font-size: 12px; }
@@ -1164,6 +1167,7 @@
 
         <div class="pill-modes" role="group" aria-label="Try pill states">
           <button class="pill-mode-btn active" data-hp="music" type="button">Music</button>
+          <button class="pill-mode-btn" data-hp="drop" type="button">LAN Drop QR</button>
           <button class="pill-mode-btn" data-hp="wifi" type="button">Wi-Fi 44%</button>
           <button class="pill-mode-btn" data-hp="chrome" type="button">Chrome 4.1 GB</button>
           <button class="pill-mode-btn" data-hp="otp" type="button">Phone Link OTP</button>
@@ -1197,25 +1201,30 @@
   </section>
 
   <!-- =====================================================================
-       SECTION 1.5 — REAL WINDOWS 11 LOOM DEMO (FIRST!)
+       SECTION 1.5 — REAL WINDOWS 11 DEMO (FIRST!)
        ===================================================================== -->
   <section id="demo" class="trailer-section">
     <div class="trailer-head" data-reveal>
       <div>
-        <div class="trailer-kicker">UNEDITED WINDOWS 11 DEMO · 100 SECONDS</div>
+        <div class="trailer-kicker">REAL WINDOWS 11 DEMO · 42 SECONDS</div>
         <h2>See Kuro running live<br>on real Windows 11.</h2>
       </div>
-      <p>Zero CGI, zero fake mockups — live media controls, Storage Radar opening Explorer, Smart Window Layouts, Antigravity replies, Phone Link OTPs, and real-time Wi-Fi &amp; Chrome pulses. <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3" target="_blank" rel="noopener" style="color:#34d399; text-decoration:underline;">Open on Loom ↗</a></p>
+      <p>Live media controls and focus timer, instant Wi-Fi LAN Drop (QR &amp; link), AI usage limits, system health and Storage Radar, clipboard history, dev servers, Phone Link inbox, and battery &amp; Wi-Fi status pills. <a href="assets/kuro-demo.mp4" target="_blank" rel="noopener" style="color:#34d399; text-decoration:underline;">Open 1080p MP4 ↗</a></p>
     </div>
 
     <div class="cinema-stage" id="cinemaStage" data-reveal data-delay="1">
       <div class="cinema-frame">
-        <iframe
-          src="https://www.loom.com/embed/3be26791e2c74ebe9a393c5a0c7344c3?hide_owner=true&hide_share=true&hide_title=true&hideEmbedTopBar=true"
-          allowfullscreen
-          loading="eager"
-          title="Kuro Windows 11 Real Demo">
-        </iframe>
+        <video
+          controls
+          autoplay
+          muted
+          loop
+          playsinline
+          preload="auto"
+          poster="assets/kuro-demo-poster.jpg"
+          aria-label="Kuro Windows 11 Product Demo">
+          <source src="assets/kuro-demo.mp4" type="video/mp4" />
+        </video>
       </div>
 
       <div class="demo-chips" aria-label="Featured in demo">
@@ -1456,17 +1465,17 @@
         <article class="bcard" data-reveal data-delay="2">
           <div class="bcard-stage tint-sage">
             <div class="mini-notch">
-              <div class="mn-head"><span>AI USAGE &amp; AGENTS</span><span class="mono" style="color:#34d399;">LIVE</span></div>
-              <div class="mn-row"><span class="mn-tag"><span class="mn-dot" style="background:#a78bfa"></span>Antigravity · 5h</span><span class="mn-val mono">12%</span></div>
-              <div class="mn-row"><span class="mn-tag"><span class="mn-dot" style="background:#fbbf24"></span>Claude Code · 5h</span><span class="mn-val mono">28%</span></div>
-              <div class="mn-row"><span class="mn-tag"><span class="mn-dot" style="background:#34d399"></span>Codex · week</span><span class="mn-val mono">19%</span></div>
-              <div class="mn-row"><span class="mn-tag"><span class="mn-dot" style="background:#38bdf8"></span>Agent Prompt</span><span class="mn-val mono">Ctrl+Alt+Y</span></div>
+              <div class="mn-head"><span>LAN DROP  ·  LOCAL WI-FI</span><span class="mono" style="color:#34d399;">QR LIVE</span></div>
+              <div class="mn-row"><span class="mn-tag"><span class="mn-dot" style="background:#38bdf8"></span>PC → Phone</span><span class="mn-val mono">Scan QR / Link</span></div>
+              <div class="mn-row"><span class="mn-tag"><span class="mn-dot" style="background:#34d399"></span>Phone → PC</span><span class="mn-val mono">Downloads\KuroDrop</span></div>
+              <div class="mn-row"><span class="mn-tag"><span class="mn-dot" style="background:#a78bfa"></span>Clipboard Share</span><span class="mn-val mono">1-Click Send</span></div>
+              <div class="mn-row"><span class="mn-tag"><span class="mn-dot" style="background:#fbbf24"></span>AI Limits</span><span class="mn-val mono">Antigravity · Claude · Codex</span></div>
             </div>
           </div>
           <div class="bcard-foot">
             <div>
-              <h3>AI Limits &amp; Agent Alerts</h3>
-              <p>Live Antigravity prompt/reply alerts, server-synced quota rings, and local bearer-auth approval queue.</p>
+              <h3>LAN Drop &amp; AI Usage Limits</h3>
+              <p>AirDrop-style local Wi-Fi file &amp; clipboard sharing with live Direct2D QR code (zero cloud, zero account, up to 256 MB) plus live AI quota bars.</p>
             </div>
             <span class="bcard-arrow" aria-hidden="true">↗</span>
           </div>
@@ -1594,7 +1603,7 @@
 
         <div class="kbd-grid">
           <div class="kbd-item"><span>Toggle Command Deck</span><kbd>Ctrl + Alt + Space</kbd></div>
-          <div class="kbd-item"><span>Approve / Deny Agent</span><kbd>Ctrl + Alt + Y / N</kbd></div>
+          <div class="kbd-item"><span>Instant LAN Drop (QR)</span><kbd>Drag file onto Kuro</kbd></div>
           <div class="kbd-item"><span>Zoom from 5px bezel</span><kbd>Hover top edge</kbd></div>
           <div class="kbd-item"><span>Run on Startup</span><kbd>Settings → Startup</kbd></div>
         </div>
@@ -1642,6 +1651,13 @@
           t2: 'Kendrick Lamar · 2.08 MB Rust',
           right: '<span class="hero-eq"><span></span><span></span><span></span><span></span><span></span><span></span></span>'
         },
+        drop: {
+          bg: 'linear-gradient(135deg,#0ea5e9,#1d4ed8)',
+          icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="#fff"><path d="M3 3h7v7H3V3Zm2 2v3h3V5H5Zm9-2h7v7h-7V3Zm2 2v3h3V5h-3ZM3 14h7v7H3v-7Zm2 2v3h3v-3H5Zm11-2h2v2h-2v-2Zm-2 2h2v2h-2v-2Zm4 0h3v2h-3v-2Zm-4 2h2v3h-2v-3Zm4 2h3v1h-3v-1Zm2-6h1v2h-1v-2Z"/></svg>',
+          t1: 'LAN Drop · Ready on Wi-Fi',
+          t2: 'Scan QR · PC ↔ Phone · 0 cloud',
+          right: '<span style="padding:5px 11px;border-radius:99px;background:rgba(56,189,248,.22);color:#38bdf8;font-size:11.5px;font-weight:700;">QR Live</span>'
+        },
         otp: {
           bg: 'linear-gradient(135deg,#10b981,#065f46)',
           icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="#fff"><path d="M12 2 4 5v6c0 5.55 3.84 10.74 8 12 4.16-1.26 8-6.45 8-12V5l-8-3Z"/></svg>',
@@ -1678,7 +1694,7 @@
           right: '<span class="mono" style="color:#4ade80;font-size:12px;font-weight:700;">2.2 MB</span>'
         }
       };
-      const order = ['music', 'wifi', 'chrome', 'otp', 'swatch', 'ram'];
+      const order = ['music', 'drop', 'wifi', 'chrome', 'otp', 'swatch', 'ram'];
       let hpIdx = 0;
 
       function setHeroMode(key) {

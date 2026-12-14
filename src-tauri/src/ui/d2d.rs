@@ -671,6 +671,41 @@ impl D2dRenderer {
         }
     }
 
+    pub fn draw_qr_matrix(&self, r: RectF, size: usize, modules: &[bool]) {
+        self.fill_rrect(r, 12.0, Rgba::new(1.0, 1.0, 1.0, 0.98));
+        if size == 0 || modules.len() < size * size {
+            return;
+        }
+        let quiet = 10.0;
+        let inner = (r.w.min(r.h) - quiet * 2.0).max(16.0);
+        let cell = inner / size as f32;
+        let ox = r.x + (r.w - cell * size as f32) * 0.5;
+        let oy = r.y + (r.h - cell * size as f32) * 0.5;
+        self.set_brush(Rgba::new(0.05, 0.06, 0.09, 1.0));
+        unsafe {
+            for row in 0..size {
+                let mut col = 0;
+                while col < size {
+                    if !modules[row * size + col] {
+                        col += 1;
+                        continue;
+                    }
+                    let start = col;
+                    while col < size && modules[row * size + col] {
+                        col += 1;
+                    }
+                    let rc = D2D_RECT_F {
+                        left: ox + start as f32 * cell,
+                        top: oy + row as f32 * cell,
+                        right: ox + col as f32 * cell + 0.15,
+                        bottom: oy + (row + 1) as f32 * cell + 0.15,
+                    };
+                    self.dc.FillRectangle(&rc, &self.brush);
+                }
+            }
+        }
+    }
+
     pub fn stroke_rrect(&self, r: RectF, rad: f32, width: f32, c: Rgba) {
         self.set_brush(c);
         let rr = D2D1_ROUNDED_RECT {

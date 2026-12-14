@@ -4,7 +4,8 @@ pub mod glyphs;
 pub mod liquid_glass;
 pub mod render;
 
-use crate::agent_server::AgentsSnapshot;
+use crate::lan_drop::LanDropSnapshot;
+use crate::updater::UpdateState;
 use crate::ai_usage::AiUsageSnapshot;
 use crate::audio::{AppAudioSession, AudioDevice, MicState, VolumeState};
 use crate::clipboard::{ClipCaptureEvent, ClipItem};
@@ -56,7 +57,7 @@ pub enum ShellMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Home,
-    Agents,
+    Drop,
     Limits,
     Health,
     Clipboard,
@@ -342,9 +343,12 @@ pub enum Action {
     SelectMediaApp(Option<String>),
     SetTimer(u64),
     StopTimer,
-    RespondApproval { id: String, decision: &'static str },
-    ClearAgent(String),
-    DemoApproval,
+    ToggleLanDrop,
+    PickDropFiles,
+    ShareClipboardDrop,
+    RemoveDropItem(String),
+    ClearDropItems,
+    OpenDropFolder,
     PushTestNotif,
     CopyText(String),
     OpenExternal(String),
@@ -392,6 +396,8 @@ pub enum Action {
     ToggleAutoHideFs,
     RunPulseAction(PulseAction),
     DismissPulse,
+    CheckForUpdates,
+    DownloadUpdate,
     SetSearchFilter(&'static str),
     QuitApp,
 }
@@ -465,7 +471,9 @@ pub struct UiState {
     pub storage_scanning: bool,
     pub behind_back: Option<BehindBackReport>,
     pub behind_scanning: bool,
-    pub agents: AgentsSnapshot,
+    pub lan_drop: LanDropSnapshot,
+    pub update_state: UpdateState,
+    pub update_notified_tag: Option<String>,
     pub notifs: NotificationsSnapshot,
     pub ai_usage: Option<AiUsageSnapshot>,
     pub clips: Vec<ClipItem>,
@@ -577,12 +585,9 @@ impl UiState {
             storage_scanning: false,
             behind_back: None,
             behind_scanning: false,
-            agents: AgentsSnapshot {
-                agents: Vec::new(),
-                approvals: Vec::new(),
-                port: 47821,
-                token_path: String::new(),
-            },
+            lan_drop: LanDropSnapshot::default(),
+            update_state: UpdateState::Idle,
+            update_notified_tag: None,
             notifs: NotificationsSnapshot {
                 items: Vec::new(),
                 unread: 0,
@@ -608,7 +613,7 @@ impl UiState {
         let now = Instant::now();
         self.media.is_playing
             || self.timer_end.map(|e| e > now).unwrap_or(false)
-            || !self.agents.approvals.is_empty()
+            || self.lan_drop.running
             || self.toast_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
             || self.clip_toast.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
             || self.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)

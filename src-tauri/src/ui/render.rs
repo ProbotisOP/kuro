@@ -187,8 +187,8 @@ pub fn render_frame(d: &mut D2dRenderer, st: &mut UiState) {
         d.stroke_rrect(shell_rect, rad, 1.25, pc.with_alpha(0.78));
     } else if st.music_toast.map(|t| t > Instant::now()).unwrap_or(false) {
         d.stroke_rrect(shell_rect, rad, 1.25, pal.accent.with_alpha(0.72));
-    } else if !st.agents.approvals.is_empty() {
-        d.stroke_rrect(shell_rect, rad, 1.25, pal.green.with_alpha(0.78));
+    } else if st.lan_drop.running {
+        d.stroke_rrect(shell_rect, rad, 1.25, pal.green.with_alpha(0.72));
     } else if st.timer_remaining_secs().is_some() {
         d.stroke_rrect(shell_rect, rad, 1.25, pal.amber.with_alpha(0.78));
     } else if pal.is_glass {
@@ -431,7 +431,7 @@ fn render_dormant(d: &mut D2dRenderer, st: &mut UiState, r: RectF, pal: &Palette
 
     // Tucked slim line (after 10s idle auto-retract or SlimBar style) with smooth tuck-up shimmer cue
     if st.is_tucked() || r.h < 16.0 {
-        let glint_col = if !st.agents.approvals.is_empty() {
+        let glint_col = if st.lan_drop.running {
             pal.green
         } else if st.timer_remaining_secs().is_some() {
             pal.amber
@@ -512,7 +512,7 @@ fn render_dormant(d: &mut D2dRenderer, st: &mut UiState, r: RectF, pal: &Palette
                 AmbientMood::Active => pal.blue,
                 AmbientMood::Good => pal.green,
                 AmbientMood::Calm => {
-                    if !st.agents.approvals.is_empty() {
+                    if st.lan_drop.running {
                         pal.green
                     } else if st.timer_remaining_secs().is_some() {
                         pal.amber
@@ -596,20 +596,7 @@ fn render_dormant(d: &mut D2dRenderer, st: &mut UiState, r: RectF, pal: &Palette
         right_edge -= 11.0;
     }
 
-    if !st.agents.approvals.is_empty() {
-        d.fill_circle(pad_l + 5.0, r.y + r.h * 0.5, 4.2, pal.green);
-        let hint_w = 66.0;
-        let hr = RectF::new(right_edge - hint_w, r.y + (r.h - 16.0) * 0.5, hint_w, 16.0);
-        d.fill_rrect(hr, 8.0, pal.green.with_alpha(0.18));
-        d.draw_text_center("Ctrl+Alt+Y", hr, FontSlot::Micro, pal.green);
-        let text_w = (hr.x - (pad_l + 16.0) - 8.0).max(40.0);
-        d.draw_text(
-            &format!("{} approval waiting", st.agents.approvals.len()),
-            RectF::new(pad_l + 16.0, r.y, text_w, r.h),
-            FontSlot::Caption,
-            pal.green,
-        );
-    } else if st.media.is_playing {
+    if st.media.is_playing {
         // Apple Dynamic Island layout: Album Art (left) | Title (center) | Timer chip + Waveform Bars (right)
         let art_sz = (r.h - 12.0).clamp(16.0, 20.0);
         let art_r = RectF::new(pad_l, r.y + (r.h - art_sz) * 0.5, art_sz, art_sz);
@@ -666,19 +653,19 @@ fn render_peek(d: &mut D2dRenderer, st: &mut UiState, r: RectF, pal: &Palette) {
         FontSlot::LabelBold,
         pal.ink,
     );
-    if !st.agents.approvals.is_empty() {
-        let br = RectF::new(r.x + 96.0, r.y + 8.0, 96.0, 18.0);
+    if st.lan_drop.running {
+        let br = RectF::new(r.x + 96.0, r.y + 8.0, 86.0, 18.0);
         draw_btn(
             d,
             st,
             br,
-            &format!("● {} pending", st.agents.approvals.len()),
+            "● Drop live",
             pal.green.with_alpha(0.20),
             pal.green.with_alpha(0.32),
             pal.green,
             9.0,
             FontSlot::Micro,
-            Action::ExpandPanel,
+            Action::SelectTab(Tab::Drop),
         );
     } else if let Some(rem) = st.timer_remaining_secs() {
         let tr = RectF::new(r.x + 96.0, r.y + 8.0, 76.0, 18.0);
@@ -779,7 +766,7 @@ fn render_panel(d: &mut D2dRenderer, st: &mut UiState, r: RectF, pal: &Palette) 
     // 6 Tab pills centered-left
     let tabs: &[(Tab, &str)] = &[
         (Tab::Home, "Home"),
-        (Tab::Agents, "Agents"),
+        (Tab::Drop, "Drop"),
         (Tab::Limits, "Limits"),
         (Tab::Health, "Health"),
         (Tab::Clipboard, "Clips"),
@@ -803,7 +790,7 @@ fn render_panel(d: &mut D2dRenderer, st: &mut UiState, r: RectF, pal: &Palette) 
             FontSlot::Micro,
             if active { pal.ink } else { pal.ink_muted },
         );
-        if tab == Tab::Agents && !st.agents.approvals.is_empty() {
+        if tab == Tab::Drop && st.lan_drop.running {
             d.fill_circle(tr.x + tr.w - 5.0, tr.y + 5.0, 3.0, pal.green);
         }
         push_hit(st, tr, Action::SelectTab(tab));
@@ -820,16 +807,20 @@ fn render_panel(d: &mut D2dRenderer, st: &mut UiState, r: RectF, pal: &Palette) 
         (SubView::Settings, Glyph::Settings),
     ];
     for &(sv, g) in sys_btns {
+        let br = RectF::new(rx, hy + 1.0, 24.0, 24.0);
         draw_icon_btn(
             d,
             st,
-            RectF::new(rx, hy + 1.0, 24.0, 24.0),
+            br,
             g,
             12.0,
             st.sub == sv,
             pal,
             Action::ToggleSubView(sv),
         );
+        if sv == SubView::Settings && matches!(st.update_state, crate::updater::UpdateState::Available(_)) {
+            d.fill_circle(br.x + br.w - 4.0, br.y + 4.0, 3.2, pal.green);
+        }
         rx += 26.0;
     }
     draw_icon_btn(
@@ -856,7 +847,7 @@ fn render_panel(d: &mut D2dRenderer, st: &mut UiState, r: RectF, pal: &Palette) 
         SubView::Settings => render_sub_settings(d, st, body, pal),
         SubView::None => match st.tab {
             Tab::Home => render_tab_home(d, st, body, pal),
-            Tab::Agents => render_tab_agents(d, st, body, pal),
+            Tab::Drop => render_tab_drop(d, st, body, pal),
             Tab::Limits => render_tab_limits(d, st, body, pal),
             Tab::Health => render_tab_health(d, st, body, pal),
             Tab::Clipboard => render_tab_clipboard(d, st, body, pal),
@@ -1031,60 +1022,10 @@ fn render_tab_home(d: &mut D2dRenderer, st: &mut UiState, b: RectF, pal: &Palett
         pal.ink_dim,
     );
 
-    // Right column: Actionable Notification Inbox + Pending Approvals
+    // Right column: Actionable Notification Inbox
     let rx = b.x + lw + 12.0;
     let rw = b.w - lw - 12.0;
-    let mut ry = b.y;
-
-    // Pending approval spotlight if present
-    if let Some(ap) = st.agents.approvals.first().cloned() {
-        let ar = RectF::new(rx, ry, rw, 66.0);
-        d.fill_rrect(ar, 14.0, pal.green.with_alpha(0.12));
-        d.stroke_rrect(ar, 14.0, 1.0, pal.green.with_alpha(0.45));
-        d.draw_text(
-            &format!("{} wants {}", ap.agent_name, ap.tool),
-            RectF::new(ar.x + 10.0, ar.y + 6.0, rw - 20.0, 16.0),
-            FontSlot::BodySemi,
-            pal.green,
-        );
-        d.draw_text(
-            &ap.summary,
-            RectF::new(ar.x + 10.0, ar.y + 22.0, rw - 20.0, 14.0),
-            FontSlot::Micro,
-            pal.ink_muted,
-        );
-        draw_btn(
-            d,
-            st,
-            RectF::new(ar.x + 10.0, ar.y + 40.0, 72.0, 20.0),
-            "Allow",
-            pal.green.with_alpha(0.28),
-            pal.green.with_alpha(0.44),
-            pal.green,
-            8.0,
-            FontSlot::Micro,
-            Action::RespondApproval {
-                id: ap.id.clone(),
-                decision: "allow",
-            },
-        );
-        draw_btn(
-            d,
-            st,
-            RectF::new(ar.x + 88.0, ar.y + 40.0, 72.0, 20.0),
-            "Deny",
-            pal.red.with_alpha(0.22),
-            pal.red.with_alpha(0.38),
-            pal.red,
-            8.0,
-            FontSlot::Micro,
-            Action::RespondApproval {
-                id: ap.id,
-                decision: "deny",
-            },
-        );
-        ry += 74.0;
-    }
+    let ry = b.y;
 
     // Actionable Notification Inbox card
     let inbox = RectF::new(rx, ry, rw, b.y + b.h - ry);
@@ -1262,146 +1203,330 @@ fn render_tab_home(d: &mut D2dRenderer, st: &mut UiState, b: RectF, pal: &Palett
     }
 }
 
-fn render_tab_agents(d: &mut D2dRenderer, st: &mut UiState, b: RectF, pal: &Palette) {
-    // Top bar
+fn render_tab_drop(d: &mut D2dRenderer, st: &mut UiState, b: RectF, pal: &Palette) {
+    let drop_snap = st.lan_drop.clone();
+    let lw = 212.0;
+    let left_card = RectF::new(b.x, b.y, lw, b.h);
+    d.fill_rrect(left_card, 16.0, pal.bg_card);
+    d.stroke_rrect(
+        left_card,
+        16.0,
+        1.0,
+        if drop_snap.running {
+            pal.green.with_alpha(0.38)
+        } else {
+            pal.border
+        },
+    );
+
+    // Left card header: status dot + title + Wi-Fi tag
+    let dot_col = if drop_snap.running { pal.green } else { pal.ink_dim };
+    d.fill_circle(left_card.x + 16.0, left_card.y + 18.0, 4.0, dot_col);
     d.draw_text(
-        &format!(
-            "Agent Command Hub  •  127.0.0.1:{} (Bearer Auth)",
-            st.agents.port
-        ),
-        RectF::new(b.x, b.y, 380.0, 24.0),
+        if drop_snap.running { "LAN Drop Live" } else { "LAN Drop" },
+        RectF::new(left_card.x + 26.0, left_card.y + 9.0, 110.0, 18.0),
         FontSlot::BodySemi,
         pal.ink,
     );
-    draw_btn(
-        d,
-        st,
-        RectF::new(b.x + b.w - 116.0, b.y, 116.0, 24.0),
-        "Test Approval",
-        pal.green.with_alpha(0.20),
-        pal.green.with_alpha(0.36),
-        pal.green,
-        10.0,
-        FontSlot::Micro,
-        Action::DemoApproval,
-    );
+    let badge_r = RectF::new(left_card.x + lw - 66.0, left_card.y + 10.0, 56.0, 16.0);
+    d.fill_rrect(badge_r, 8.0, pal.bg_chip);
+    d.draw_text_center("Local LAN", badge_r, FontSlot::Micro, pal.ink_muted);
 
-    let mut y = b.y + 34.0;
-    let approvals = st.agents.approvals.clone();
-    for ap in approvals.iter().take(3) {
-        let cr = RectF::new(b.x, y, b.w, 60.0);
-        d.fill_rrect(cr, 14.0, pal.green.with_alpha(0.11));
-        d.stroke_rrect(cr, 14.0, 1.0, pal.green.with_alpha(0.42));
-        d.draw_text(
-            &format!("{}  →  {}", ap.agent_name, ap.tool),
-            RectF::new(cr.x + 12.0, cr.y + 8.0, cr.w - 190.0, 18.0),
-            FontSlot::BodySemi,
-            pal.green,
+    if drop_snap.running && drop_snap.qr_size > 0 {
+        let qr_sz = 152.0;
+        let qr_r = RectF::new(
+            left_card.x + (lw - qr_sz) * 0.5,
+            left_card.y + 34.0,
+            qr_sz,
+            qr_sz,
         );
-        d.draw_text(
-            &ap.summary,
-            RectF::new(cr.x + 12.0, cr.y + 28.0, cr.w - 190.0, 22.0),
-            FontSlot::MonoSmall,
-            pal.ink_muted,
+        d.draw_qr_matrix(qr_r, drop_snap.qr_size, &drop_snap.qr_modules);
+
+        // Clickable URL chip (click to copy)
+        let url_r = RectF::new(left_card.x + 12.0, left_card.y + 194.0, lw - 24.0, 24.0);
+        let url_hov = is_hovered(st, url_r);
+        d.fill_rrect(
+            url_r,
+            8.0,
+            if url_hov { pal.bg_card_hover } else { pal.bg_chip },
+        );
+        d.draw_text_center(&drop_snap.url, url_r, FontSlot::MonoSmall, pal.accent);
+        push_hit(st, url_r, Action::CopyText(drop_snap.url.clone()));
+
+        // Copy Link + Stop buttons
+        let bw = (lw - 30.0) * 0.5;
+        draw_btn(
+            d,
+            st,
+            RectF::new(left_card.x + 12.0, left_card.y + 225.0, bw, 28.0),
+            "Copy Link",
+            pal.accent.with_alpha(0.22),
+            pal.accent.with_alpha(0.36),
+            pal.accent,
+            9.0,
+            FontSlot::Micro,
+            Action::CopyText(drop_snap.url.clone()),
         );
         draw_btn(
             d,
             st,
-            RectF::new(cr.x + cr.w - 166.0, cr.y + 16.0, 74.0, 28.0),
-            "Allow",
-            pal.green.with_alpha(0.28),
-            pal.green.with_alpha(0.45),
-            pal.green,
-            10.0,
-            FontSlot::Caption,
-            Action::RespondApproval {
-                id: ap.id.clone(),
-                decision: "allow",
-            },
-        );
-        draw_btn(
-            d,
-            st,
-            RectF::new(cr.x + cr.w - 86.0, cr.y + 16.0, 74.0, 28.0),
-            "Deny",
-            pal.red.with_alpha(0.22),
-            pal.red.with_alpha(0.38),
+            RectF::new(left_card.x + 18.0 + bw, left_card.y + 225.0, bw, 28.0),
+            "Stop",
+            pal.red.with_alpha(0.18),
+            pal.red.with_alpha(0.32),
             pal.red,
-            10.0,
-            FontSlot::Caption,
-            Action::RespondApproval {
-                id: ap.id.clone(),
-                decision: "deny",
-            },
+            9.0,
+            FontSlot::Micro,
+            Action::ToggleLanDrop,
         );
-        y += 68.0;
-    }
 
-    let agents = st.agents.agents.clone();
-    if agents.is_empty() && approvals.is_empty() {
-        let er = RectF::new(b.x, y + 20.0, b.w, 120.0);
-        d.fill_rrect(er, 16.0, pal.bg_card);
+        let sub_txt = if drop_snap.total_received > 0 {
+            format!("Scan QR  •  {} received", drop_snap.total_received)
+        } else {
+            "Scan QR on phone camera".into()
+        };
         d.draw_text_center(
-            "No active coding agents connected yet",
-            RectF::new(er.x, er.y + 34.0, er.w, 22.0),
-            FontSlot::BodySemi,
-            pal.ink_muted,
-        );
-        d.draw_text_center(
-            "POST /api/status or /api/approve with bearer token  •  Ctrl+Alt+Y Allow  •  Ctrl+Alt+N Deny",
-            RectF::new(er.x + 16.0, er.y + 60.0, er.w - 32.0, 20.0),
+            &sub_txt,
+            RectF::new(left_card.x + 10.0, left_card.y + 260.0, lw - 20.0, 18.0),
             FontSlot::Micro,
             pal.ink_dim,
         );
     } else {
-        for ag in agents.iter().take(4) {
-            if y + 50.0 > b.y + b.h {
-                break;
-            }
-            let ar = RectF::new(b.x, y, b.w, 46.0);
-            d.fill_rrect(ar, 12.0, pal.bg_card);
-            d.stroke_rrect(ar, 12.0, 1.0, pal.border);
-            let sc = match ag.state.as_str() {
-                "approval" => pal.amber,
-                "running" | "thinking" => pal.green,
-                _ => pal.ink_dim,
-            };
-            d.fill_circle(ar.x + 16.0, ar.y + 23.0, 4.5, sc);
-            d.draw_text(
-                &format!("{}  [{}]", ag.name, ag.state),
-                RectF::new(ar.x + 28.0, ar.y + 6.0, 240.0, 16.0),
-                FontSlot::BodySemi,
-                pal.ink,
+        draw_glyph(
+            d,
+            Glyph::Wifi,
+            left_card.x + lw * 0.5,
+            left_card.y + 84.0,
+            26.0,
+            pal.accent,
+        );
+        d.draw_text_center(
+            "PC ↔ Phone over Wi-Fi",
+            RectF::new(left_card.x + 12.0, left_card.y + 114.0, lw - 24.0, 20.0),
+            FontSlot::BodySemi,
+            pal.ink,
+        );
+        d.draw_text_center(
+            "Zero cloud  •  No account",
+            RectF::new(left_card.x + 12.0, left_card.y + 136.0, lw - 24.0, 16.0),
+            FontSlot::Micro,
+            pal.ink_muted,
+        );
+        d.draw_text_center(
+            "Send files, photos & clipboard",
+            RectF::new(left_card.x + 12.0, left_card.y + 152.0, lw - 24.0, 16.0),
+            FontSlot::Micro,
+            pal.ink_dim,
+        );
+        draw_btn(
+            d,
+            st,
+            RectF::new(left_card.x + 20.0, left_card.y + 188.0, lw - 40.0, 32.0),
+            "Start LAN Drop",
+            pal.green.with_alpha(0.24),
+            pal.green.with_alpha(0.40),
+            pal.green,
+            10.0,
+            FontSlot::Caption,
+            Action::ToggleLanDrop,
+        );
+        if let Some(err) = &drop_snap.error {
+            d.draw_text_center(
+                err,
+                RectF::new(left_card.x + 10.0, left_card.y + 232.0, lw - 20.0, 22.0),
+                FontSlot::Micro,
+                pal.red,
             );
-            d.draw_text(
-                &ag.message,
-                RectF::new(ar.x + 28.0, ar.y + 23.0, 380.0, 15.0),
-                FontSlot::Caption,
-                pal.ink_muted,
+        } else {
+            d.draw_text_center(
+                "Or drop any file onto Kuro",
+                RectF::new(left_card.x + 10.0, left_card.y + 232.0, lw - 20.0, 18.0),
+                FontSlot::Micro,
+                pal.ink_dim,
             );
-            if let Some(pct) = ag.context_pct {
-                draw_seg_meter(d, RectF::new(ar.x + ar.w - 140.0, ar.y + 18.0, 82.0, 8.0), pct, 10, pal.blue, pal);
-            }
-            if let Some(cost) = ag.cost_usd {
-                d.draw_text_right(
-                    &format!("${:.2}", cost),
-                    RectF::new(ar.x + ar.w - 60.0, ar.y + 13.0, 34.0, 18.0),
+        }
+    }
+
+    // Right column: Action toolbar + Staged & Received Items
+    let rx = b.x + lw + 12.0;
+    let rw = b.w - lw - 12.0;
+
+    draw_btn(
+        d,
+        st,
+        RectF::new(rx, b.y, 88.0, 26.0),
+        "+ Add File",
+        pal.accent.with_alpha(0.22),
+        pal.accent.with_alpha(0.36),
+        pal.accent,
+        9.0,
+        FontSlot::Micro,
+        Action::PickDropFiles,
+    );
+    draw_btn(
+        d,
+        st,
+        RectF::new(rx + 94.0, b.y, 76.0, 26.0),
+        "+ Share Clip",
+        pal.purple.with_alpha(0.20),
+        pal.purple.with_alpha(0.34),
+        pal.purple,
+        9.0,
+        FontSlot::Micro,
+        Action::ShareClipboardDrop,
+    );
+    draw_btn(
+        d,
+        st,
+        RectF::new(rx + 176.0, b.y, 82.0, 26.0),
+        "Open Folder",
+        pal.bg_chip,
+        pal.bg_card_hover,
+        pal.ink_muted,
+        9.0,
+        FontSlot::Micro,
+        Action::OpenDropFolder,
+    );
+    if !drop_snap.items.is_empty() {
+        draw_btn(
+            d,
+            st,
+            RectF::new(rx + rw - 52.0, b.y, 52.0, 26.0),
+            "Clear",
+            pal.bg_chip,
+            pal.red.with_alpha(0.22),
+            pal.ink_muted,
+            9.0,
+            FontSlot::Micro,
+            Action::ClearDropItems,
+        );
+    }
+
+    let list_r = RectF::new(rx, b.y + 34.0, rw, b.h - 34.0);
+    d.fill_rrect(list_r, 16.0, pal.bg_card);
+    d.stroke_rrect(list_r, 16.0, 1.0, pal.border);
+
+    if drop_snap.items.is_empty() {
+        d.draw_text_center(
+            "Drag & drop files onto Kuro",
+            RectF::new(list_r.x + 16.0, list_r.y + 82.0, list_r.w - 32.0, 22.0),
+            FontSlot::BodySemi,
+            pal.ink_muted,
+        );
+        d.draw_text_center(
+            "Files & clipboard snippets appear here with a QR code",
+            RectF::new(list_r.x + 16.0, list_r.y + 108.0, list_r.w - 32.0, 18.0),
+            FontSlot::Caption,
+            pal.ink_dim,
+        );
+        d.draw_text_center(
+            "Phone uploads save to Downloads\\KuroDrop (up to 256 MB)",
+            RectF::new(list_r.x + 16.0, list_r.y + 132.0, list_r.w - 32.0, 16.0),
+            FontSlot::Micro,
+            pal.ink_dim,
+        );
+    } else {
+        let clip_r = RectF::new(list_r.x + 8.0, list_r.y + 8.0, list_r.w - 16.0, list_r.h - 16.0);
+        d.push_clip(clip_r);
+        let mut iy = clip_r.y - st.scroll_y;
+        for it in &drop_snap.items {
+            let rh = 44.0;
+            if iy + rh >= clip_r.y - 2.0 && iy <= clip_r.y + clip_r.h + 2.0 {
+                let row = RectF::new(clip_r.x, iy, clip_r.w, rh);
+                d.fill_rrect(row, 11.0, pal.bg_chip.with_alpha(0.55));
+                d.stroke_rrect(
+                    row,
+                    11.0,
+                    1.0,
+                    if it.is_incoming {
+                        pal.green.with_alpha(0.32)
+                    } else {
+                        pal.border
+                    },
+                );
+
+                // Extension / Direction badge
+                let b_col = if it.is_incoming {
+                    pal.green
+                } else if it.is_text {
+                    pal.purple
+                } else {
+                    pal.accent
+                };
+                let br = RectF::new(row.x + 8.0, row.y + 12.0, 38.0, 20.0);
+                d.fill_rrect(br, 6.0, b_col.with_alpha(0.18));
+                let badge_lbl = if it.is_incoming { "IN" } else { &it.ext_badge };
+                d.draw_text_center(badge_lbl, br, FontSlot::Micro, b_col);
+
+                // Name + Meta
+                let tx_x = row.x + 54.0;
+                let tx_w = (row.w - 138.0).max(80.0);
+                d.draw_text(
+                    &it.name,
+                    RectF::new(tx_x, row.y + 6.0, tx_w, 16.0),
+                    FontSlot::BodySemi,
+                    pal.ink,
+                );
+                let sub = if it.is_incoming {
+                    format!("{}  •  From Phone", it.size_label)
+                } else if it.downloads > 0 {
+                    format!("{}  •  ↓ {} downloaded", it.size_label, it.downloads)
+                } else {
+                    format!("{}  •  Ready to scan", it.size_label)
+                };
+                d.draw_text(
+                    &sub,
+                    RectF::new(tx_x, row.y + 23.0, tx_w, 14.0),
                     FontSlot::Micro,
-                    pal.ink_muted,
+                    if it.is_incoming || it.downloads > 0 {
+                        pal.green
+                    } else {
+                        pal.ink_dim
+                    },
+                );
+
+                // Primary item action (Reveal for files, Copy for text)
+                if let Some(p) = &it.path {
+                    draw_btn(
+                        d,
+                        st,
+                        RectF::new(row.x + row.w - 76.0, row.y + 11.0, 48.0, 22.0),
+                        "Show",
+                        pal.bg_card,
+                        pal.bg_card_hover,
+                        pal.ink_muted,
+                        7.0,
+                        FontSlot::Micro,
+                        Action::RevealInExplorer(p.clone()),
+                    );
+                } else if let Some(txt) = &it.text {
+                    draw_btn(
+                        d,
+                        st,
+                        RectF::new(row.x + row.w - 76.0, row.y + 11.0, 48.0, 22.0),
+                        "Copy",
+                        pal.bg_card,
+                        pal.bg_card_hover,
+                        pal.ink_muted,
+                        7.0,
+                        FontSlot::Micro,
+                        Action::CopyText(txt.clone()),
+                    );
+                }
+                draw_icon_btn(
+                    d,
+                    st,
+                    RectF::new(row.x + row.w - 24.0, row.y + 13.0, 18.0, 18.0),
+                    Glyph::Close,
+                    8.5,
+                    false,
+                    pal,
+                    Action::RemoveDropItem(it.id.clone()),
                 );
             }
-            draw_icon_btn(
-                d,
-                st,
-                RectF::new(ar.x + ar.w - 24.0, ar.y + 13.0, 18.0, 18.0),
-                Glyph::Close,
-                8.5,
-                false,
-                pal,
-                Action::ClearAgent(ag.agent_id.clone()),
-            );
-            y += 52.0;
+            iy += rh + 6.0;
         }
+        d.pop_clip();
     }
 }
 
@@ -2825,9 +2950,72 @@ fn render_sub_settings(d: &mut D2dRenderer, st: &mut UiState, b: RectF, pal: &Pa
         Action::ToggleHideWhilePlaying,
     );
 
+    match st.update_state.clone() {
+        crate::updater::UpdateState::Available(info) => {
+            draw_btn(
+                d,
+                st,
+                RectF::new(card.x + 210.0, card.y + 220.0, 168.0, 26.0),
+                &format!("Download {}", info.tag),
+                pal.green.with_alpha(0.28),
+                pal.green.with_alpha(0.44),
+                pal.green,
+                9.0,
+                FontSlot::Micro,
+                Action::DownloadUpdate,
+            );
+            draw_btn(
+                d,
+                st,
+                RectF::new(card.x + 384.0, card.y + 220.0, 86.0, 26.0),
+                "Recheck",
+                pal.bg_chip,
+                pal.bg_card_hover,
+                pal.ink_muted,
+                9.0,
+                FontSlot::Micro,
+                Action::CheckForUpdates,
+            );
+        }
+        crate::updater::UpdateState::Checking => {
+            let chip = RectF::new(card.x + 210.0, card.y + 220.0, 148.0, 26.0);
+            d.fill_rrect(chip, 9.0, pal.bg_chip);
+            d.draw_text_center("Checking GitHub...", chip, FontSlot::Micro, pal.accent);
+        }
+        crate::updater::UpdateState::UpToDate => {
+            draw_btn(
+                d,
+                st,
+                RectF::new(card.x + 210.0, card.y + 220.0, 178.0, 26.0),
+                "Up to date ✓  •  Check",
+                pal.green.with_alpha(0.18),
+                pal.bg_card_hover,
+                pal.green,
+                9.0,
+                FontSlot::Micro,
+                Action::CheckForUpdates,
+            );
+        }
+        crate::updater::UpdateState::Idle | crate::updater::UpdateState::Error(_) => {
+            draw_btn(
+                d,
+                st,
+                RectF::new(card.x + 210.0, card.y + 220.0, 152.0, 26.0),
+                "Check for Updates",
+                pal.blue.with_alpha(0.22),
+                pal.blue.with_alpha(0.36),
+                pal.blue,
+                9.0,
+                FontSlot::Micro,
+                Action::CheckForUpdates,
+            );
+        }
+    }
+
     d.draw_text(
         &format!(
-            "Kuro Native v0.2  •  Direct2D  •  RAM: {:.1} MB  •  Hotkey: Ctrl+Alt+Space",
+            "Kuro Native v{}  •  Direct2D  •  RAM: {:.1} MB  •  Hotkey: Ctrl+Alt+Space",
+            crate::updater::CURRENT_VERSION,
             st.self_ram_mb
         ),
         RectF::new(card.x + 16.0, card.y + 260.0, card.w - 130.0, 22.0),

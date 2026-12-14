@@ -5,7 +5,7 @@
   <p><strong>A 2 MB pure-Rust Dynamic Notch &amp; Living Command Deck for Windows 11.</strong><br/>Direct2D 1.1 + DirectComposition + DirectWrite. Zero WebView2. Zero Electron. ~44 MB RAM.</p>
 
   <p>
-    <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3"><img src="https://img.shields.io/badge/Watch_Demo-Real_Windows_11_(100s)-16a34a?style=flat-square" alt="Loom Demo" /></a>
+    <a href="https://probotisop.github.io/kuro/#demo"><img src="https://img.shields.io/badge/Watch_Demo-42s_1080p-16a34a?style=flat-square" alt="Product Demo" /></a>
     <a href="https://probotisop.github.io/kuro/"><img src="https://img.shields.io/badge/Website-probotisop.github.io%2Fkuro-0b0c10?style=flat-square" alt="Website" /></a>
     <a href="https://github.com/ProbotisOP/kuro/releases/latest"><img src="https://img.shields.io/badge/Download-Kuro.exe_(2.2_MB)-2563eb?style=flat-square" alt="Download" /></a>
     <img src="https://img.shields.io/badge/Engine-Pure_Rust_%2B_Direct2D-f97316?style=flat-square" alt="Pure Rust" />
@@ -15,10 +15,12 @@
 
   <br/>
 
-  <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3">  </a>
+  <a href="https://probotisop.github.io/kuro/#demo">
+    <img src="docs/assets/kuro-demo-poster.jpg" alt="Watch Kuro: Dynamic Island for Windows Demo (42s)" width="100%" />
+  </a>
   <p>
-    <strong>▶ <a href="https://www.loom.com/share/3be26791e2c74ebe9a393c5a0c7344c3">Watch the Real Windows 11 Demo on Loom (100s unedited)</a></strong> ·
-    <a href="https://probotisop.github.io/kuro/">Live Interactive Website →</a>
+    <strong>▶ <a href="https://probotisop.github.io/kuro/assets/kuro-demo.mp4">Watch the 42s Windows 11 Demo (1080p)</a></strong> ·
+    <a href="https://probotisop.github.io/kuro/#demo">Watch on Live Website →</a>
   </p>
 </div>
 
@@ -58,7 +60,8 @@ Most desktop notches embed Chromium or WebView2 and burn 300–600 MB of RAM jus
 - **Smart Window Layouts & Workspace Memory** — 1-click `Split 50/50`, `Code 65/35`, `Focus 75%`, `Tri-Pane`, and `2×2 Grid` layouts plus save/restore desktop workspace snapshots.
 - **Clipboard Vault with Smart Easter Eggs** — SQLite-backed history with live capture confirmation toasts, file-type badges, `#HEX` color swatch previews, JWT/JSON/URL helpers, and paste-as-plain-text.
 - **Actionable Notifications** — Full wrapped message previews with 1-click **Copy OTP**, **Open URL**, **Copy Message**, and **Snooze 15m**.
-- **Audio Mixer, Universal Finder & AI Usage Limits** — 1-click output/input switching, per-app volume sliders, instant file/app/settings finder, live Antigravity / Claude / Codex quota bars, and local agent approval hooks (`127.0.0.1:47821`).
+- **LAN Drop (PC ↔ Phone over Wi-Fi)** — Drag any file onto Kuro (or click `+ Add File` / `+ Share Clip`) to spin up an instant local Wi-Fi link with a razor-sharp Direct2D QR code. Download on your phone or send photos, files (up to 256 MB into `Downloads\KuroDrop`), and text straight back to your PC clipboard — zero cloud, zero account, random per-session token.
+- **Audio Mixer, Universal Finder & AI Usage Limits** — 1-click output/input switching, per-app volume sliders, instant file/app/settings finder, and live Antigravity / Claude / Codex / Cursor quota bars.
 
 ---
 
@@ -82,7 +85,7 @@ Download `Kuro.exe` (`~2 MB`, zero installer, zero dependencies) from [**GitHub 
 | :--- | :--- |
 | `Alt + Space` | Toggle full Kuro Command Deck |
 | `Volume Up / Down / Mute` | Native HUD inside the notch |
-| `Ctrl + Alt + Y` / `Ctrl + Alt + N` | Approve / Deny pending AI agent prompt |
+| `Drag & Drop onto Kuro` | Stage files into **LAN Drop** and show live QR + Wi-Fi link |
 | `Esc` | Collapse to dormant notch |
 | `Right-click Tray Icon` | Switch theme, shape, position, startup, or quit |
 

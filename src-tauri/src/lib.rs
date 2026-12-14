@@ -1,24 +1,25 @@
-mod agent_server;
 mod ai_usage;
 mod audio;
 mod brightness;
 mod clipboard;
 mod hooks;
+mod lan_drop;
 mod media;
 mod notifications;
 mod pulse;
 mod radar;
 mod system;
 mod ui;
+mod updater;
 mod win32_window;
 mod workspaces;
 
-use agent_server::{AgentHub, AgentsSnapshot};
 use ai_usage::AiUsageSnapshot;
 use audio::{AppAudioSession, AudioDevice, VolumeState};
 use clipboard::{ClipCaptureEvent, ClipItem, ClipboardStore};
 use crossbeam_channel::{unbounded, Receiver, Sender};
 use hooks::HookEvent;
+use lan_drop::{DropReceivedEvent, LanDropHub, LanDropSnapshot};
 use media::MediaSnapshot;
 use notifications::{NotificationHub, NotificationItem, NotificationsSnapshot};
 use pulse::{AmbientMood, PulseAction, PulseAlert, PulseSeverity, PulseUpdate};
@@ -38,6 +39,7 @@ use ui::{
     current_local_clock, Action, BarPosition, FocusInput, HealthMode, IdleStyle, RectF, ShellMode,
     SliderKind, SubView, SurfaceTheme, Tab, UiState, UserPrefs, CANVAS_H, CANVAS_W,
 };
+use updater::{ReleaseInfo, UpdateState};
 use win32_window::WindowController;
 use windows::core::PCWSTR;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -55,7 +57,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, VK_BACK, VK_ESCAPE, VK_RETURN,
 };
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    DragAcceptFiles, DragFinish, DragQueryFileW, Shell_NotifyIconW, HDROP, NIF_ICON, NIF_MESSAGE,
+    NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
@@ -65,9 +68,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, MF_SEPARATOR, MF_STRING,
     MSG, SM_CXICON, SM_CXSMICON, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
     WM_APP, WM_CHAR, WM_COMMAND, WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED,
-    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER,
-    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_POPUP,
+    WM_DROPFILES, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use workspaces::{WorkspacePreset, WorkspaceStore};
 
@@ -91,6 +94,8 @@ const MENU_TOGGLE_RETRACT: usize = 1012;
 const MENU_TOGGLE_PULSES: usize = 1013;
 const MENU_TOGGLE_STARTUP: usize = 1014;
 const MENU_TOGGLE_HIDE_MUSIC: usize = 1015;
+const MENU_CHECK_UPDATES: usize = 1016;
+const MENU_DOWNLOAD_UPDATE: usize = 1017;
 const MENU_QUIT: usize = 1099;
 
 static CURSOR_X: AtomicI32 = AtomicI32::new(-1000);
@@ -106,7 +111,7 @@ enum BgMsg {
     Privacy(PrivacyStatus),
     Volume(VolumeState, bool),
     Brightness(u8, bool),
-    Agents(AgentsSnapshot, bool),
+    LanDrop(LanDropSnapshot),
     Notifs(NotificationsSnapshot, Option<NotificationItem>),
     Clips(Vec<ClipItem>, Option<ClipCaptureEvent>),
     Vitals(SystemVitals),
@@ -124,6 +129,10 @@ enum BgMsg {
     Servers(Vec<DevServer>),
     SearchHits(Vec<SearchHit>),
     Pulse(PulseUpdate),
+    UpdateResult {
+        result: Result<Option<ReleaseInfo>, String>,
+        manual: bool,
+    },
     Feedback(String),
     ToggleDock,
     ForceCollapse,
@@ -140,7 +149,7 @@ struct Runtime {
     bg_rx: Receiver<BgMsg>,
     preferred_media_app: Arc<Mutex<Option<String>>>,
     clipboard: Arc<ClipboardStore>,
-    agents: Arc<AgentHub>,
+    lan_drop: Arc<LanDropHub>,
     notifs: Arc<NotificationHub>,
     workspaces: Arc<WorkspaceStore>,
     sys: Arc<SystemEngine>,
@@ -194,7 +203,47 @@ fn send_bg(tx: &Sender<BgMsg>, hwnd_raw: isize, msg: BgMsg) {
     }
 }
 
+fn emit_drop_received(tx: &Sender<BgMsg>, hwnd_raw: isize, ev: DropReceivedEvent) {
+    let alert = match ev {
+        DropReceivedEvent::File {
+            name,
+            path,
+            size_label,
+        } => PulseAlert {
+            severity: PulseSeverity::Good,
+            badge: "DROP".into(),
+            title: format!("Received: {}", name),
+            detail: format!("{}  •  Saved to Downloads\\KuroDrop", size_label),
+            action_label: Some("Reveal".into()),
+            action: Some(PulseAction::RevealFile(path)),
+            duration_ms: 7000,
+            also_notify: true,
+        },
+        DropReceivedEvent::Text { preview } => PulseAlert {
+            severity: PulseSeverity::Good,
+            badge: "DROP".into(),
+            title: "Text received from Phone".into(),
+            detail: format!("Copied to clipboard: {}", preview),
+            action_label: None,
+            action: None,
+            duration_ms: 5000,
+            also_notify: true,
+        },
+    };
+    send_bg(tx, hwnd_raw, BgMsg::Pulse(PulseUpdate::Alert(alert)));
+}
+
 impl Runtime {
+    fn start_lan_drop_now(&mut self) {
+        let tx_ch = self.bg_tx.clone();
+        let tx_rx = self.bg_tx.clone();
+        let h = self.hwnd.0 as isize;
+        let hub_cb = Arc::clone(&self.lan_drop);
+        self.ui.lan_drop = self.lan_drop.start(
+            move || send_bg(&tx_ch, h, BgMsg::LanDrop(hub_cb.snapshot())),
+            move |ev| emit_drop_received(&tx_rx, h, ev),
+        );
+    }
     fn sync_hit_rect(&self) {
         if self.ui.fullscreen_hidden
             && self.ui.prefs.auto_hide_fullscreen
@@ -511,18 +560,76 @@ impl Runtime {
                 self.ui.timer_end = None;
                 self.ui.timer_total_secs = 0;
             }
-            Action::RespondApproval { id, decision } => {
-                self.agents.resolve_approval(&id, decision);
-                self.ui.agents = self.agents.snapshot();
-                self.ui.set_feedback(if decision == "allow" { "Approved" } else { "Denied" });
+            Action::ToggleLanDrop => {
+                if self.lan_drop.is_running() {
+                    self.lan_drop.stop();
+                    self.ui.lan_drop = self.lan_drop.snapshot();
+                    self.ui.set_feedback("LAN Drop stopped");
+                } else {
+                    self.start_lan_drop_now();
+                    self.ui.set_feedback("LAN Drop live on Wi-Fi");
+                }
             }
-            Action::ClearAgent(id) => {
-                self.agents.clear_agent(&id);
-                self.ui.agents = self.agents.snapshot();
+            Action::PickDropFiles => {
+                let hub = Arc::clone(&self.lan_drop);
+                let tx_c = tx.clone();
+                std::thread::spawn(move || {
+                    let paths = lan_drop::pick_files_native();
+                    if !paths.is_empty() {
+                        let added = hub.add_files(paths);
+                        if added > 0 {
+                            if !hub.is_running() {
+                                let hub_cb = Arc::clone(&hub);
+                                let tx_ch = tx_c.clone();
+                                let tx_rx = tx_c.clone();
+                                hub.start(
+                                    move || send_bg(&tx_ch, h, BgMsg::LanDrop(hub_cb.snapshot())),
+                                    move |ev| emit_drop_received(&tx_rx, h, ev),
+                                );
+                            }
+                            send_bg(&tx_c, h, BgMsg::LanDrop(hub.snapshot()));
+                            send_bg(&tx_c, h, BgMsg::Feedback(format!("Shared {} file(s) on LAN Drop", added)));
+                        }
+                    }
+                });
             }
-            Action::DemoApproval => {
-                self.agents.inject_demo_approval();
-                self.ui.agents = self.agents.snapshot();
+            Action::ShareClipboardDrop => {
+                if let Some(first) = self.ui.clips.first().cloned() {
+                    let p = PathBuf::from(first.content.trim().trim_matches('"'));
+                    let ok = if p.is_file() {
+                        self.lan_drop.add_files(vec![p]) > 0
+                    } else {
+                        self.lan_drop.add_text(first.content)
+                    };
+                    if ok {
+                        if !self.lan_drop.is_running() {
+                            self.start_lan_drop_now();
+                        } else {
+                            self.ui.lan_drop = self.lan_drop.snapshot();
+                        }
+                        self.ui.set_feedback("Clipboard shared to LAN Drop");
+                    } else {
+                        self.ui.set_feedback("Clipboard is empty");
+                    }
+                } else {
+                    self.ui.set_feedback("No clipboard item yet");
+                }
+            }
+            Action::RemoveDropItem(id) => {
+                self.lan_drop.remove_item(&id);
+                self.ui.lan_drop = self.lan_drop.snapshot();
+            }
+            Action::ClearDropItems => {
+                self.lan_drop.clear_items();
+                self.ui.lan_drop = self.lan_drop.snapshot();
+                self.ui.set_feedback("Cleared LAN Drop items");
+            }
+            Action::OpenDropFolder => {
+                let dir = self.lan_drop.received_dir_str();
+                std::thread::spawn(move || {
+                    let _ = std::fs::create_dir_all(&dir);
+                    system::open_target(&dir);
+                });
             }
             Action::PushTestNotif => {
                 let item = self.notifs.push(
@@ -857,7 +964,36 @@ impl Runtime {
                         }
                         std::thread::spawn(move || radar::reveal_in_explorer(&path));
                     }
+                    PulseAction::OpenUrl(url) => {
+                        self.ui.cursor_inside = false;
+                        if self.ui.prefs.auto_retract_10s && self.ui.mode == ShellMode::Dormant {
+                            self.ui.retracted = true;
+                            self.ui.tuck_anim_start = Some(Instant::now());
+                        }
+                        std::thread::spawn(move || updater::open_github_url(&url));
+                    }
                 }
+            }
+            Action::CheckForUpdates => {
+                if !matches!(self.ui.update_state, UpdateState::Checking) {
+                    self.ui.update_state = UpdateState::Checking;
+                    self.ui.set_feedback("Checking GitHub releases...");
+                    self.ensure_anim();
+                    let tx_u = self.bg_tx.clone();
+                    let h_u = self.hwnd.0 as isize;
+                    std::thread::spawn(move || {
+                        let result = updater::check_github_release();
+                        send_bg(&tx_u, h_u, BgMsg::UpdateResult { result, manual: true });
+                    });
+                }
+            }
+            Action::DownloadUpdate => {
+                let url = match &self.ui.update_state {
+                    UpdateState::Available(info) => info.download_url.clone(),
+                    _ => updater::RELEASES_PAGE.to_string(),
+                };
+                self.ui.set_feedback("Opening GitHub download...");
+                std::thread::spawn(move || updater::open_github_url(&url));
             }
             Action::ToggleAutoHideFs => {
                 self.ui.prefs.auto_hide_fullscreen = !self.ui.prefs.auto_hide_fullscreen;
@@ -867,9 +1003,12 @@ impl Runtime {
                 self.ui.search_filter = f.into();
                 self.trigger_sub_data(SubView::Search);
             }
-            Action::QuitApp => unsafe {
-                PostQuitMessage(0);
-            },
+            Action::QuitApp => {
+                self.lan_drop.stop();
+                unsafe {
+                    PostQuitMessage(0);
+                }
+            }
         }
         self.dirty = true;
         self.ensure_anim();
@@ -955,12 +1094,10 @@ impl Runtime {
                     }
                     self.dirty = true;
                 }
-                BgMsg::Agents(a, alert) => {
-                    self.ui.agents = a;
-                    if alert && self.ui.mode == ShellMode::Dormant {
-                        self.ensure_anim();
-                    }
+                BgMsg::LanDrop(snap) => {
+                    self.ui.lan_drop = snap;
                     self.dirty = true;
+                    self.ensure_anim();
                 }
                 BgMsg::Notifs(n, toast) => {
                     self.ui.notifs = n;
@@ -1073,6 +1210,65 @@ impl Runtime {
                         self.dirty = true;
                     }
                 },
+                BgMsg::UpdateResult { result, manual } => {
+                    match result {
+                        Ok(Some(info)) => {
+                            let should_alert = manual
+                                || self.ui.update_notified_tag.as_deref() != Some(info.tag.as_str());
+                            if should_alert {
+                                self.ui.update_notified_tag = Some(info.tag.clone());
+                                let detail = if info.notes.is_empty() {
+                                    format!("New release on GitHub  •  {}", info.release_url)
+                                } else {
+                                    format!("{}  •  {}", info.notes, info.release_url)
+                                };
+                                let alert = PulseAlert {
+                                    severity: PulseSeverity::Good,
+                                    badge: "UPDATE".into(),
+                                    title: format!("Kuro {} available", info.tag),
+                                    detail,
+                                    action_label: Some("Update".into()),
+                                    action: Some(PulseAction::OpenUrl(info.download_url.clone())),
+                                    duration_ms: 10000,
+                                    also_notify: true,
+                                };
+                                let item = self.notifs.push(
+                                    alert.badge.clone(),
+                                    alert.title.clone(),
+                                    alert.detail.clone(),
+                                );
+                                self.ui.notifs = self.notifs.snapshot();
+                                self.ui.expanded_notif_id = Some(item.id);
+                                self.ui.touch_interaction();
+                                self.ui.hover_since = None;
+                                self.ui.pulse_banner = Some((alert, Instant::now() + Duration::from_secs(10)));
+                                self.ensure_anim();
+                            }
+                            if manual {
+                                self.ui.set_feedback(format!("Update {} ready on GitHub", info.tag));
+                            }
+                            self.ui.update_state = UpdateState::Available(info);
+                        }
+                        Ok(None) => {
+                            self.ui.update_state = UpdateState::UpToDate;
+                            if manual {
+                                self.ui.set_feedback(format!(
+                                    "Kuro v{} is up to date",
+                                    updater::CURRENT_VERSION
+                                ));
+                                self.ensure_anim();
+                            }
+                        }
+                        Err(e) => {
+                            if manual {
+                                self.ui.update_state = UpdateState::Error(e.clone());
+                                self.ui.set_feedback(format!("Update check failed: {}", e));
+                                self.ensure_anim();
+                            }
+                        }
+                    }
+                    self.dirty = true;
+                }
                 BgMsg::Feedback(f) => {
                     self.ui.set_feedback(f);
                     self.dirty = true;
@@ -1345,6 +1541,17 @@ fn show_tray_menu(hwnd: HWND) {
             add(MENU_TOGGLE_HIDE_MUSIC, "Toggle Hide While Playing Music");
             add(MENU_TOGGLE_STARTUP, "Toggle Start with Windows");
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let avail_tag = RT.with(|cell| {
+                cell.borrow().as_ref().and_then(|rt| match &rt.ui.update_state {
+                    UpdateState::Available(info) => Some(info.tag.clone()),
+                    _ => None,
+                })
+            });
+            if let Some(tag) = avail_tag {
+                add(MENU_DOWNLOAD_UPDATE, &format!("Download Update ({})", tag));
+            }
+            add(MENU_CHECK_UPDATES, "Check for Updates...");
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             add(MENU_QUIT, "Quit Kuro");
 
             let mut pt = POINT::default();
@@ -1493,7 +1700,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             RT.with(|cell| {
                 if let Some(rt) = cell.borrow_mut().as_mut() {
                     if rt.ui.mode == ShellMode::Panel
-                        && matches!(rt.ui.tab, Tab::Clipboard | Tab::Home | Tab::Health)
+                        && matches!(rt.ui.tab, Tab::Clipboard | Tab::Home | Tab::Health | Tab::Drop)
                     {
                         rt.ui.scroll_y = (rt.ui.scroll_y - delta * 0.35).clamp(0.0, 500.0);
                         rt.render_now();
@@ -1694,6 +1901,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         MENU_TOGGLE_PULSES => rt.handle_action(Action::ToggleLivePulses),
                         MENU_TOGGLE_HIDE_MUSIC => rt.handle_action(Action::ToggleHideWhilePlaying),
                         MENU_TOGGLE_STARTUP => rt.handle_action(Action::ToggleStartup),
+                        MENU_CHECK_UPDATES => rt.handle_action(Action::CheckForUpdates),
+                        MENU_DOWNLOAD_UPDATE => rt.handle_action(Action::DownloadUpdate),
                         MENU_QUIT => PostQuitMessage(0),
                         _ => {}
                     }
@@ -1702,7 +1911,48 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             });
             LRESULT(0)
         }
+        WM_DROPFILES => {
+            let hdrop = HDROP(wparam.0 as *mut _);
+            let mut dropped = Vec::new();
+            let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
+            for i in 0..count {
+                let needed = DragQueryFileW(hdrop, i, None);
+                if needed > 0 {
+                    let mut buf = vec![0u16; needed as usize + 1];
+                    let got = DragQueryFileW(hdrop, i, Some(&mut buf));
+                    if got > 0 {
+                        dropped.push(PathBuf::from(String::from_utf16_lossy(&buf[..got as usize])));
+                    }
+                }
+            }
+            DragFinish(hdrop);
+            if !dropped.is_empty() {
+                RT.with(|cell| {
+                    if let Some(rt) = cell.borrow_mut().as_mut() {
+                        let added = rt.lan_drop.add_files(dropped);
+                        if added > 0 {
+                            if !rt.lan_drop.is_running() {
+                                rt.start_lan_drop_now();
+                            } else {
+                                rt.ui.lan_drop = rt.lan_drop.snapshot();
+                            }
+                            rt.ui.sub = SubView::None;
+                            rt.ui.tab = Tab::Drop;
+                            rt.set_mode(ShellMode::Panel);
+                            rt.ui.set_feedback(format!("Ready on LAN Drop ({} file(s))", added));
+                            rt.render_now();
+                        }
+                    }
+                });
+            }
+            LRESULT(0)
+        }
         WM_DESTROY => {
+            RT.with(|cell| {
+                if let Some(rt) = cell.borrow_mut().as_mut() {
+                    rt.lan_drop.stop();
+                }
+            });
             remove_tray_icon(hwnd);
             PostQuitMessage(0);
             LRESULT(0)
@@ -1723,7 +1973,7 @@ pub fn run() {
     let media_playing = Arc::new(AtomicBool::new(false));
     let preferred_media_app = Arc::new(Mutex::new(None::<String>));
     let clip_store = ClipboardStore::open(&dir);
-    let agent_hub = AgentHub::new(&dir);
+    let lan_drop_hub = LanDropHub::new();
     let notif_hub = NotificationHub::new();
     let ws_store = WorkspaceStore::open(&dir);
     let sys_engine = Arc::new(SystemEngine::new());
@@ -1778,6 +2028,7 @@ pub fn run() {
         let x = mi.rcMonitor.left + (screen_w - phys_w) / 2;
         let _ = SetWindowPos(h, HWND_TOPMOST, x, mi.rcMonitor.top, phys_w, phys_h, SWP_NOACTIVATE);
         let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+        DragAcceptFiles(h, true);
         h
     };
 
@@ -1806,7 +2057,7 @@ pub fn run() {
         .map(|d| d.name)
         .unwrap_or_default();
     let mut ui = UiState::new(prefs);
-    ui.agents = agent_hub.snapshot();
+    ui.lan_drop = lan_drop_hub.snapshot();
     ui.notifs = notif_hub.snapshot();
     ui.clips = clip_store.list("");
     ui.workspaces = ws_store.list();
@@ -1820,7 +2071,6 @@ pub fn run() {
     {
         let tx = bg_tx.clone();
         let win_h = Arc::clone(&win);
-        let agents_h = Arc::clone(&agent_hub);
         std::thread::Builder::new()
             .name("kuro-hook-worker".into())
             .spawn(move || {
@@ -1841,20 +2091,6 @@ pub fn run() {
                         HookEvent::ToggleDock => {
                             win_h.capture_foreground_if_other();
                             send_bg(&tx, hwnd_raw, BgMsg::ToggleDock);
-                        }
-                        HookEvent::ApproveTop => {
-                            let snap = agents_h.snapshot();
-                            if let Some(first) = snap.approvals.first() {
-                                agents_h.resolve_approval(&first.id, "allow");
-                                send_bg(&tx, hwnd_raw, BgMsg::Agents(agents_h.snapshot(), false));
-                            }
-                        }
-                        HookEvent::DenyTop => {
-                            let snap = agents_h.snapshot();
-                            if let Some(first) = snap.approvals.first() {
-                                agents_h.resolve_approval(&first.id, "deny");
-                                send_bg(&tx, hwnd_raw, BgMsg::Agents(agents_h.snapshot(), false));
-                            }
                         }
                         HookEvent::CursorMove { x, y, lbutton_down } => {
                             let inside = win_h.cursor_in_hit_rect(x, y);
@@ -1954,29 +2190,19 @@ pub fn run() {
         });
     }
 
-    // 6. Authenticated Local Agent & Notification HTTP Server (127.0.0.1:47821)
-    {
-        let tx_a = bg_tx.clone();
-        let tx_n = bg_tx.clone();
-        let hub_a = Arc::clone(&agent_hub);
-        let notif_a = Arc::clone(&notif_hub);
-        agent_server::spawn_agent_server(
-            Arc::clone(&agent_hub),
-            move |needs_attention| {
-                send_bg(&tx_a, hwnd_raw, BgMsg::Agents(hub_a.snapshot(), needs_attention));
-            },
-            move |app_name, title, body| {
-                let item = notif_a.push(app_name, title, body);
-                send_bg(&tx_n, hwnd_raw, BgMsg::Notifs(notif_a.snapshot(), Some(item)));
-            },
-        );
-    }
-
-    // 7. Unified Real-Time Living Pulse Engine (Wi-Fi tiers, Chrome surge, CPU/RAM, Mic/Cam, Battery, Downloads, AI Quota, AGY prompts)
+    // 6. Unified Real-Time Living Pulse Engine (Wi-Fi tiers, Chrome surge, CPU/RAM, Mic/Cam, Battery, Downloads, AI Quota, AGY prompts)
     {
         let tx = bg_tx.clone();
         pulse::spawn_pulse_engine(Arc::clone(&pulses_enabled), move |upd| {
             send_bg(&tx, hwnd_raw, BgMsg::Pulse(upd));
+        });
+    }
+
+    // 7. GitHub Releases Update Notification Bridge (checks 12s after boot + every 6h)
+    {
+        let tx = bg_tx.clone();
+        updater::spawn_update_bridge(move |result, manual| {
+            send_bg(&tx, hwnd_raw, BgMsg::UpdateResult { result, manual });
         });
     }
 
@@ -2002,7 +2228,7 @@ pub fn run() {
         bg_rx,
         preferred_media_app,
         clipboard: clip_store,
-        agents: agent_hub,
+        lan_drop: lan_drop_hub,
         notifs: notif_hub,
         workspaces: ws_store,
         sys: sys_engine,
