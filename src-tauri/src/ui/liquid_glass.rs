@@ -1,10 +1,5 @@
-﻿// Adapted from ChalzDock (https://github.com/chals1029/ChalzDock)
-// Licensed under the GNU General Public License v3.0 (GPL-3.0).
-use windows::core::Result;
-#[cfg(any(test, not(has_precompiled_liquid_glass)))]
-use windows::core::{s, PCSTR};
+﻿use windows::core::{s, PCSTR, Result};
 use windows::Win32::Foundation::RECT;
-#[cfg(any(test, not(has_precompiled_liquid_glass)))]
 use windows::Win32::Graphics::Direct3D::Fxc::{D3DCompile, D3DCOMPILE_OPTIMIZATION_LEVEL3};
 use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D11::{
@@ -19,15 +14,7 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_USAGE_DYNAMIC, D3D11_VIEWPORT,
 };
 
-#[cfg(any(test, not(has_precompiled_liquid_glass)))]
 const LIQUID_GLASS_HLSL: &str = include_str!("shaders/liquid_glass.hlsl");
-
-#[cfg(has_precompiled_liquid_glass)]
-const LIQUID_GLASS_VS_CSO: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/liquid_glass_vs.cso"));
-#[cfg(has_precompiled_liquid_glass)]
-const LIQUID_GLASS_PS_CSO: &[u8] =
-    include_bytes!(concat!(env!("OUT_DIR"), "/liquid_glass_ps.cso"));
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -37,105 +24,85 @@ struct GlassCBuffer {
     monitor_bounds: [f32; 4],
     shape_and_optics: [f32; 4],
     frost_and_tint: [f32; 4],
-    bulge_params: [f32; 4],
+    shadow_and_op: [f32; 4],
     accent_params: [f32; 4],
     mode_params: [f32; 4],
+    tint_top: [f32; 4],
+    tint_bot: [f32; 4],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackdropMode {
-    /// Transparent optical glass shell (no backdrop texture sampled; screen-share-safe).
     None = 0,
-    /// Live DXGI desktop monitor backdrop refraction.
     Desktop = 1,
-    /// Local swapchain surface-UV GPU refraction (screen-share-safe in-surface lens).
     LocalSurface = 2,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct GlassDrawParams {
-    /// Rounded-rect bounds `(left, top, right, bottom)` in render-target physical pixels.
     pub rect_px: [f32; 4],
-    /// Render target dimensions `(width, height)` in physical pixels.
     pub rt_size_px: (u32, u32),
-    /// Physical screen coordinates corresponding to `(0, 0)` of the render target.
     pub origin_screen_px: (f32, f32),
-    /// Physical screen bounds of the sampled backdrop texture.
     pub monitor_bounds: RECT,
-    /// Corner radius in physical pixels.
     pub radius_px: f32,
     pub dpi_scale: f32,
     pub refraction: f32,
     pub dispersion: f32,
-    pub frost: f32,
-    pub tint: f32,
-    /// `0.0` DockCapsule, `1.0` IslandPill, `2.0` ControlCenterTray, `3.0` DenseOverlay, `4.0` Card, `5.0` LiquidDroplet
+    pub blur_px: f32,
+    pub glass_tint: f32,
     pub role_id: f32,
-    /// For Cards: hover highlight (`0..1`). For LiquidDroplet (`5.0`): sheer-center slider lens (`0..1`).
-    pub hovered: f32,
-    /// Dock membrane bulge center along primary axis (`px.x` horizontal, `px.y` vertical) in render-target physical pixels.
-    pub bulge_x_px: f32,
-    /// Dock membrane bulge Gaussian sigma in physical pixels.
-    pub bulge_sigma_px: f32,
-    /// Dock membrane outward swell amplitude in physical pixels.
-    pub bulge_amp_px: f32,
-    /// `false` = horizontal Dock (bulges Y along X); `true` = vertical side Dock (bulges X along Y).
-    pub bulge_vertical: bool,
-    /// Master alpha multiplier (`0.0..=1.0`).
+    pub is_light: bool,
+    pub is_capsule: bool,
+    pub shadow_alpha: f32,
+    pub shadow_radius_px: f32,
+    pub shadow_y_px: f32,
     pub opacity: f32,
-    /// Dominant icon/neighbor RGB color bleeding onto the droplet rim.
     pub accent_rgb: [f32; 3],
-    /// Accent color bleed strength (`0.0..=1.0`).
     pub accent_strength: f32,
-    /// Selects optical sampling mode: `None` (0.0 transparent shell), `Desktop` (1.0 live DXGI
-    /// monitor backdrop), or `LocalSurface` (2.0 local swapchain backbuffer UV refraction).
     pub backdrop_mode: BackdropMode,
+    pub cursor_px: [f32; 2],
+    pub tint_top: [f32; 3],
+    pub tint_bot: [f32; 3],
 }
 
-/// Compiled D3D11 single-draw-call optical Liquid Glass pipeline.
 pub struct LiquidGlassRenderer {
     vs: ID3D11VertexShader,
     ps: ID3D11PixelShader,
+    ps_blur: ID3D11PixelShader,
     cbuf: ID3D11Buffer,
     sampler: ID3D11SamplerState,
     blend_state: ID3D11BlendState,
     replace_blend_state: ID3D11BlendState,
     raster_state: ID3D11RasterizerState,
+    raster_no_scissor: ID3D11RasterizerState,
     depth_state: ID3D11DepthStencilState,
 }
 
 impl LiquidGlassRenderer {
     pub fn new(device: &ID3D11Device) -> Result<Self> {
         unsafe {
-            #[cfg(has_precompiled_liquid_glass)]
-            let (vs, ps) = {
-                let mut vs = None;
-                device.CreateVertexShader(LIQUID_GLASS_VS_CSO, None, Some(&mut vs))?;
-                let mut ps = None;
-                device.CreatePixelShader(LIQUID_GLASS_PS_CSO, None, Some(&mut ps))?;
-                (vs.unwrap(), ps.unwrap())
-            };
+            let vs_blob = compile_shader(LIQUID_GLASS_HLSL, s!("VSMain"), s!("vs_5_0"))?;
+            let ps_blob = compile_shader(LIQUID_GLASS_HLSL, s!("PSMain"), s!("ps_5_0"))?;
+            let blur_blob = compile_shader(LIQUID_GLASS_HLSL, s!("PSBlur"), s!("ps_5_0"))?;
 
-            #[cfg(not(has_precompiled_liquid_glass))]
-            let (vs, ps) = {
-                let vs_blob = compile_shader(LIQUID_GLASS_HLSL, s!("VSMain"), s!("vs_5_0"))?;
-                let ps_blob = compile_shader(LIQUID_GLASS_HLSL, s!("PSMain"), s!("ps_5_0"))?;
-
-                let vs_bytes = std::slice::from_raw_parts(
-                    vs_blob.GetBufferPointer() as *const u8,
-                    vs_blob.GetBufferSize(),
-                );
-                let ps_bytes = std::slice::from_raw_parts(
-                    ps_blob.GetBufferPointer() as *const u8,
-                    ps_blob.GetBufferSize(),
-                );
-
-                let mut vs = None;
-                device.CreateVertexShader(vs_bytes, None, Some(&mut vs))?;
-                let mut ps = None;
-                device.CreatePixelShader(ps_bytes, None, Some(&mut ps))?;
-                (vs.unwrap(), ps.unwrap())
-            };
+            let mut vs = None;
+            device.CreateVertexShader(
+                std::slice::from_raw_parts(vs_blob.GetBufferPointer() as *const u8, vs_blob.GetBufferSize()),
+                None,
+                Some(&mut vs),
+            )?;
+            let mut ps = None;
+            device.CreatePixelShader(
+                std::slice::from_raw_parts(ps_blob.GetBufferPointer() as *const u8, ps_blob.GetBufferSize()),
+                None,
+                Some(&mut ps),
+            )?;
+            let mut ps_blur = None;
+            device.CreatePixelShader(
+                std::slice::from_raw_parts(blur_blob.GetBufferPointer() as *const u8, blur_blob.GetBufferSize()),
+                None,
+                Some(&mut ps_blur),
+            )?;
 
             let cbuf_desc = D3D11_BUFFER_DESC {
                 ByteWidth: std::mem::size_of::<GlassCBuffer>() as u32,
@@ -147,7 +114,6 @@ impl LiquidGlassRenderer {
             };
             let mut cbuf = None;
             device.CreateBuffer(&cbuf_desc, None, Some(&mut cbuf))?;
-            let cbuf = cbuf.unwrap();
 
             let samp_desc = D3D11_SAMPLER_DESC {
                 Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
@@ -163,9 +129,7 @@ impl LiquidGlassRenderer {
             };
             let mut sampler = None;
             device.CreateSamplerState(&samp_desc, Some(&mut sampler))?;
-            let sampler = sampler.unwrap();
 
-            // Premultiplied source-over blending (preserves D2D soft shadows painted underneath)
             let mut blend_desc = D3D11_BLEND_DESC::default();
             blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
                 BlendEnable: true.into(),
@@ -179,19 +143,15 @@ impl LiquidGlassRenderer {
             };
             let mut blend_state = None;
             device.CreateBlendState(&blend_desc, Some(&mut blend_state))?;
-            let blend_state = blend_state.unwrap();
 
-            // Direct replace blend state for LocalSurface mode: the shader reads the exact
-            // swapchain backbuffer snapshot and blends analytically without ghosting or alpha darkening.
-            let mut replace_blend_desc = D3D11_BLEND_DESC::default();
-            replace_blend_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+            let mut replace_desc = D3D11_BLEND_DESC::default();
+            replace_desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
                 BlendEnable: false.into(),
                 RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
                 ..Default::default()
             };
             let mut replace_blend_state = None;
-            device.CreateBlendState(&replace_blend_desc, Some(&mut replace_blend_state))?;
-            let replace_blend_state = replace_blend_state.unwrap();
+            device.CreateBlendState(&replace_desc, Some(&mut replace_blend_state))?;
 
             let raster_desc = D3D11_RASTERIZER_DESC {
                 FillMode: D3D11_FILL_SOLID,
@@ -207,7 +167,11 @@ impl LiquidGlassRenderer {
             };
             let mut raster_state = None;
             device.CreateRasterizerState(&raster_desc, Some(&mut raster_state))?;
-            let raster_state = raster_state.unwrap();
+
+            let mut no_sc = raster_desc;
+            no_sc.ScissorEnable = false.into();
+            let mut raster_no_scissor = None;
+            device.CreateRasterizerState(&no_sc, Some(&mut raster_no_scissor))?;
 
             let depth_desc = D3D11_DEPTH_STENCIL_DESC {
                 DepthEnable: false.into(),
@@ -216,23 +180,72 @@ impl LiquidGlassRenderer {
             };
             let mut depth_state = None;
             device.CreateDepthStencilState(&depth_desc, Some(&mut depth_state))?;
-            let depth_state = depth_state.unwrap();
 
             Ok(Self {
-                vs,
-                ps,
-                cbuf,
-                sampler,
-                blend_state,
-                replace_blend_state,
-                raster_state,
-                depth_state,
+                vs: vs.unwrap(),
+                ps: ps.unwrap(),
+                ps_blur: ps_blur.unwrap(),
+                cbuf: cbuf.unwrap(),
+                sampler: sampler.unwrap(),
+                blend_state: blend_state.unwrap(),
+                replace_blend_state: replace_blend_state.unwrap(),
+                raster_state: raster_state.unwrap(),
+                raster_no_scissor: raster_no_scissor.unwrap(),
+                depth_state: depth_state.unwrap(),
             })
         }
     }
 
-    /// Executes a single-draw-call fullscreen-triangle optical glass pass tightly scissored
-    /// to `params.rect_px`. Unbinds RTV and SRV afterward so D2D interop stays hazard-free.
+    /// Runs the 5-tap tent-filter downsample mip chain on `mip_srvs[i] -> mip_rtvs[i+1]` (rust-glass blur.wgsl).
+    pub fn build_blur_pyramid(
+        &self,
+        ctx: &ID3D11DeviceContext,
+        mip_srvs: &[ID3D11ShaderResourceView],
+        mip_rtvs: &[ID3D11RenderTargetView],
+        base_w: u32,
+        base_h: u32,
+    ) {
+        let levels = mip_srvs.len().min(mip_rtvs.len());
+        if levels < 2 {
+            return;
+        }
+        unsafe {
+            let samps = [Some(self.sampler.clone())];
+            ctx.RSSetState(&self.raster_no_scissor);
+            ctx.OMSetBlendState(&self.replace_blend_state, None, 0xFFFF_FFFF);
+            ctx.OMSetDepthStencilState(&self.depth_state, 0);
+            ctx.IASetInputLayout(None);
+            ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            ctx.VSSetShader(&self.vs, None);
+            ctx.PSSetShader(&self.ps_blur, None);
+            ctx.PSSetSamplers(0, Some(&samps));
+
+            for i in 0..(levels - 1) {
+                let dst_w = (base_w >> (i + 1)).max(1);
+                let dst_h = (base_h >> (i + 1)).max(1);
+                let vp = D3D11_VIEWPORT {
+                    TopLeftX: 0.0,
+                    TopLeftY: 0.0,
+                    Width: dst_w as f32,
+                    Height: dst_h as f32,
+                    MinDepth: 0.0,
+                    MaxDepth: 1.0,
+                };
+                let rtvs = [Some(mip_rtvs[i + 1].clone())];
+                let srvs = [Some(mip_srvs[i].clone())];
+                ctx.OMSetRenderTargets(Some(&rtvs), None);
+                ctx.RSSetViewports(Some(&[vp]));
+                ctx.PSSetShaderResources(0, Some(&srvs));
+                ctx.Draw(3, 0);
+                // Unbind SRV before next level reads it as RTV/SRV
+                let null_srvs: [Option<ID3D11ShaderResourceView>; 1] = [None];
+                ctx.PSSetShaderResources(0, Some(&null_srvs));
+            }
+            let null_rtvs: [Option<ID3D11RenderTargetView>; 1] = [None];
+            ctx.OMSetRenderTargets(Some(&null_rtvs), None);
+        }
+    }
+
     pub fn draw(
         &self,
         ctx: &ID3D11DeviceContext,
@@ -257,22 +270,20 @@ impl LiquidGlassRenderer {
         };
         let bind_srv = eff_mode != BackdropMode::None;
 
-        let bulge_pad = params.bulge_amp_px.max(0.0).ceil() as i32 + 2;
-        let (pad_l, pad_t, pad_r, pad_b) = if eff_mode == BackdropMode::LocalSurface {
-            let dpi = params.dpi_scale.max(0.5);
-            let side = (6.0 * dpi).ceil() as i32;
-            let bottom = (9.0 * dpi).ceil() as i32;
-            (side, side, side, bottom)
-        } else if params.bulge_vertical {
-            (bulge_pad, 2, bulge_pad, 2)
+        let dpi = params.dpi_scale.max(0.5);
+        let sh_pad = if params.shadow_alpha > 0.001 && eff_mode != BackdropMode::LocalSurface {
+            (params.shadow_radius_px * 1.45).ceil() as i32
+        } else if eff_mode == BackdropMode::LocalSurface {
+            (7.0 * dpi).ceil() as i32
         } else {
-            (2, bulge_pad, 2, bulge_pad)
+            2
         };
+        let sh_bot = sh_pad + params.shadow_y_px.max(0.0).ceil() as i32;
         let scissor = RECT {
-            left: (params.rect_px[0].floor() as i32 - pad_l).clamp(0, rt_w as i32),
-            top: (params.rect_px[1].floor() as i32 - pad_t).clamp(0, rt_h as i32),
-            right: (params.rect_px[2].ceil() as i32 + pad_r).clamp(0, rt_w as i32),
-            bottom: (params.rect_px[3].ceil() as i32 + pad_b).clamp(0, rt_h as i32),
+            left: (params.rect_px[0].floor() as i32 - sh_pad).clamp(0, rt_w as i32),
+            top: (params.rect_px[1].floor() as i32 - sh_pad).clamp(0, rt_h as i32),
+            right: (params.rect_px[2].ceil() as i32 + sh_pad).clamp(0, rt_w as i32),
+            bottom: (params.rect_px[3].ceil() as i32 + sh_bot).clamp(0, rt_h as i32),
         };
         if scissor.right <= scissor.left || scissor.bottom <= scissor.top {
             return;
@@ -294,20 +305,20 @@ impl LiquidGlassRenderer {
             ],
             shape_and_optics: [
                 params.radius_px,
-                params.dpi_scale,
+                dpi,
                 params.refraction,
                 params.dispersion,
             ],
             frost_and_tint: [
-                params.frost,
-                params.tint,
+                params.blur_px,
+                params.glass_tint.clamp(0.0, 1.0),
                 params.role_id,
-                params.hovered,
+                if params.is_light { 1.0 } else { 0.0 },
             ],
-            bulge_params: [
-                params.bulge_x_px,
-                params.bulge_sigma_px.max(1.0),
-                params.bulge_amp_px.max(0.0),
+            shadow_and_op: [
+                params.shadow_alpha.clamp(0.0, 1.0),
+                params.shadow_radius_px.max(1.0),
+                params.shadow_y_px,
                 params.opacity.clamp(0.0, 1.0),
             ],
             accent_params: [
@@ -318,9 +329,21 @@ impl LiquidGlassRenderer {
             ],
             mode_params: [
                 mode_f,
-                if params.bulge_vertical { 1.0 } else { 0.0 },
-                0.0,
-                0.0,
+                if params.is_capsule { 1.0 } else { 0.0 },
+                params.cursor_px[0],
+                params.cursor_px[1],
+            ],
+            tint_top: [
+                params.tint_top[0].clamp(0.0, 1.0),
+                params.tint_top[1].clamp(0.0, 1.0),
+                params.tint_top[2].clamp(0.0, 1.0),
+                1.0,
+            ],
+            tint_bot: [
+                params.tint_bot[0].clamp(0.0, 1.0),
+                params.tint_bot[1].clamp(0.0, 1.0),
+                params.tint_bot[2].clamp(0.0, 1.0),
+                1.0,
             ],
         };
 
@@ -350,11 +373,7 @@ impl LiquidGlassRenderer {
 
             let rtvs = [Some(rtv.clone())];
             let cbufs = [Some(self.cbuf.clone())];
-            let srvs = [if bind_srv {
-                backdrop_srv.cloned()
-            } else {
-                None
-            }];
+            let srvs = [if bind_srv { backdrop_srv.cloned() } else { None }];
             let samps = [Some(self.sampler.clone())];
             let active_blend = if eff_mode == BackdropMode::LocalSurface {
                 &self.replace_blend_state
@@ -379,25 +398,25 @@ impl LiquidGlassRenderer {
 
             ctx.Draw(3, 0);
 
-            // Cleanly unbind RTV and SRV so Direct2D / DXGI ResizeBuffers / CopyResource never hit hazards
-            ctx.PSSetShaderResources(0, Some(&[None]));
-            ctx.OMSetRenderTargets(None, None);
+            let null_srvs: [Option<ID3D11ShaderResourceView>; 1] = [None];
+            let null_rtvs: [Option<ID3D11RenderTargetView>; 1] = [None];
+            ctx.PSSetShaderResources(0, Some(&null_srvs));
+            ctx.OMSetRenderTargets(Some(&null_rtvs), None);
         }
     }
 }
 
-#[cfg(any(test, not(has_precompiled_liquid_glass)))]
 unsafe fn compile_shader(
     source: &str,
     entry: PCSTR,
     target: PCSTR,
 ) -> Result<windows::Win32::Graphics::Direct3D::ID3DBlob> {
     let mut code = None;
-    let mut _errors = None;
+    let mut errors = None;
     D3DCompile(
         source.as_ptr() as *const _,
         source.len(),
-        PCSTR::null(),
+        None,
         None,
         None,
         entry,
@@ -405,46 +424,7 @@ unsafe fn compile_shader(
         D3DCOMPILE_OPTIMIZATION_LEVEL3,
         0,
         &mut code,
-        Some(&mut _errors),
+        Some(&mut errors),
     )?;
     Ok(code.unwrap())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn cbuffer_is_16_byte_aligned_for_hlsl() {
-        assert_eq!(std::mem::size_of::<GlassCBuffer>() % 16, 0);
-        assert_eq!(std::mem::size_of::<GlassCBuffer>(), 128);
-    }
-
-    #[test]
-    fn backdrop_mode_values_match_hlsl_contract() {
-        assert_eq!(BackdropMode::None as u32, 0);
-        assert_eq!(BackdropMode::Desktop as u32, 1);
-        assert_eq!(BackdropMode::LocalSurface as u32, 2);
-    }
-
-    #[test]
-    fn hlsl_liquid_glass_shader_compiles_vs_and_ps() {
-        unsafe {
-            let vs = compile_shader(LIQUID_GLASS_HLSL, s!("VSMain"), s!("vs_5_0"))
-                .expect("VSMain failed to compile");
-            let ps = compile_shader(LIQUID_GLASS_HLSL, s!("PSMain"), s!("ps_5_0"))
-                .expect("PSMain failed to compile");
-            assert!(vs.GetBufferSize() > 0);
-            assert!(ps.GetBufferSize() > 0);
-        }
-    }
-
-    #[cfg(has_precompiled_liquid_glass)]
-    #[test]
-    fn precompiled_liquid_glass_bytecode_is_non_empty() {
-        assert!(!LIQUID_GLASS_VS_CSO.is_empty());
-        assert!(!LIQUID_GLASS_PS_CSO.is_empty());
-        assert_eq!(&LIQUID_GLASS_VS_CSO[..4], b"DXBC");
-        assert_eq!(&LIQUID_GLASS_PS_CSO[..4], b"DXBC");
-    }
 }

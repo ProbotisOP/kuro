@@ -34,6 +34,9 @@ pub struct ClipCaptureEvent {
     pub preview: String,
     pub kind: String,
     pub color_hex: Option<String>,
+    pub image_path: Option<String>,
+    pub image_dims: Option<(u32, u32)>,
+    pub is_screenshot: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -45,6 +48,20 @@ pub struct ClipItem {
     pub created_at: i64,
 }
 
+impl ClipItem {
+    /// For `kind == "image"`, content is stored as `<path>|<w>x<h>` (or plain `<path>`).
+    pub fn image_info(&self) -> Option<(&str, Option<&str>)> {
+        if self.kind != "image" {
+            return None;
+        }
+        if let Some((p, dims)) = self.content.rsplit_once('|') {
+            Some((p, Some(dims)))
+        } else {
+            Some((self.content.as_str(), None))
+        }
+    }
+}
+
 pub struct ClipboardStore {
     conn: Mutex<Connection>,
     shelf_dir: PathBuf,
@@ -54,6 +71,13 @@ fn now_secs() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn now_millis() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
         .unwrap_or(0)
 }
 
@@ -105,22 +129,28 @@ impl ClipboardStore {
             return false;
         }
         let kind = classify_text(trimmed);
+        self.insert_with_kind(text, kind)
+    }
+
+    pub fn insert_with_kind(&self, content: &str, kind: &str) -> bool {
+        if content.trim().is_empty() || content.len() > 64_000 {
+            return false;
+        }
         let ts = now_secs();
         if let Ok(conn) = self.conn.lock() {
-            // Auto-expire unpinned items older than 24h
+            // Auto-expire unpinned items older than 72h
             let _ = conn.execute(
                 "DELETE FROM clips WHERE pinned = 0 AND created_at < ?1",
-                params![ts - 86_400],
+                params![ts - 259_200],
             );
             let _ = conn.execute(
                 "INSERT INTO clips (content, kind, pinned, created_at) VALUES (?1, ?2, 0, ?3)
-                 ON CONFLICT(content) DO UPDATE SET created_at = excluded.created_at",
-                params![text, kind, ts],
+                 ON CONFLICT(content) DO UPDATE SET created_at = excluded.created_at, kind = excluded.kind",
+                params![content, kind, ts],
             );
-            // Keep max 80 unpinned entries
             let _ = conn.execute(
                 "DELETE FROM clips WHERE id IN (
-                    SELECT id FROM clips WHERE pinned = 0 ORDER BY created_at DESC LIMIT -1 OFFSET 80
+                    SELECT id FROM clips WHERE pinned = 0 ORDER BY created_at DESC LIMIT -1 OFFSET 100
                 )",
                 [],
             );
@@ -136,13 +166,13 @@ impl ClipboardStore {
         let ts = now_secs();
         let _ = conn.execute(
             "DELETE FROM clips WHERE pinned = 0 AND created_at < ?1",
-            params![ts - 86_400],
+            params![ts - 259_200],
         );
         let q = format!("%{}%", query.trim());
         let mut stmt = match conn.prepare(
             "SELECT id, content, kind, pinned, created_at FROM clips
              WHERE content LIKE ?1
-             ORDER BY pinned DESC, created_at DESC LIMIT 60",
+             ORDER BY pinned DESC, created_at DESC LIMIT 80",
         ) {
             Ok(s) => s,
             Err(_) => return vec![],
@@ -171,6 +201,18 @@ impl ClipboardStore {
 
     pub fn delete(&self, id: i64) {
         if let Ok(conn) = self.conn.lock() {
+            if let Ok((kind, content)) = conn.query_row(
+                "SELECT kind, content FROM clips WHERE id = ?1",
+                params![id],
+                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            ) {
+                if kind == "image" {
+                    let path = content.rsplit_once('|').map(|(p, _)| p).unwrap_or(&content);
+                    if path.starts_with(&self.shelf_dir.to_string_lossy().to_string()) {
+                        let _ = std::fs::remove_file(path);
+                    }
+                }
+            }
             let _ = conn.execute("DELETE FROM clips WHERE id = ?1", params![id]);
         }
     }
@@ -185,7 +227,7 @@ impl ClipboardStore {
 struct WatcherCtx {
     store: Arc<ClipboardStore>,
     on_change: Box<dyn Fn(ClipCaptureEvent) + Send + Sync>,
-    on_snip: Box<dyn Fn(String) + Send + Sync>,
+    on_snip: Box<dyn Fn(String, u32, u32) + Send + Sync>,
     fmt_exclude: u32,
     fmt_history: u32,
 }
@@ -200,43 +242,30 @@ fn easter_egg_for_text(s: &str) -> ClipCaptureEvent {
         .collect();
     let mut color_hex = None;
     let badge = match kind.as_str() {
-        "jwt" => "Secret JWT captured · decode in Clips".to_string(),
-        "json" => "Valid JSON snagged".to_string(),
+        "jwt" => "JWT token copied".to_string(),
+        "json" => "JSON copied".to_string(),
         "color" => {
             color_hex = Some(t.to_string());
-            format!("Color {} swatched", t.to_uppercase())
+            format!("Color {}", t.to_uppercase())
         }
-        "timestamp" => "Unix epoch captured".to_string(),
+        "timestamp" => "Timestamp copied".to_string(),
         "url" => {
             let low = t.to_lowercase();
             if low.contains("github.com") {
-                "GitHub link snagged".into()
-            } else if low.contains("youtube.com") || low.contains("youtu.be") {
-                "YouTube link snagged".into()
+                "GitHub link copied".into()
             } else if low.contains("localhost") || low.contains("127.0.0.1") {
-                "Localhost dev URL snagged".into()
+                "Local URL copied".into()
             } else {
-                "Link captured by Kuro".into()
+                "Link copied".into()
             }
         }
         _ => {
-            let low = t.to_lowercase();
             if (4..=8).contains(&t.len()) && t.chars().all(|c| c.is_ascii_digit()) {
-                "Verification code snagged".into()
-            } else if low.ends_with(".pdf") {
-                "PDF path captured".into()
-            } else if low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".webp") {
-                "Image path captured".into()
-            } else if low.ends_with(".zip") || low.ends_with(".rar") || low.ends_with(".7z") {
-                "Archive path captured".into()
-            } else if low.ends_with(".rs") || low.ends_with(".ts") || low.ends_with(".py") {
-                "Source file path captured".into()
-            } else if t.contains("fn ") || t.contains("const ") || t.contains("import ") || t.contains("SELECT ") || t.contains("def ") {
-                "Code snippet captured".into()
+                "Code copied".into()
             } else if t.len() > 160 {
-                format!("Wall of text saved ({} chars)", t.len())
+                format!("Text copied ({} chars)", t.len())
             } else {
-                "Captured by Kuro".into()
+                "Copied".into()
             }
         }
     };
@@ -245,6 +274,9 @@ fn easter_egg_for_text(s: &str) -> ClipCaptureEvent {
         preview,
         kind,
         color_hex,
+        image_path: None,
+        image_dims: None,
+        is_screenshot: false,
     }
 }
 
@@ -254,38 +286,24 @@ fn easter_egg_for_files(files: &[String]) -> ClipCaptureEvent {
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("file");
-    let ext = std::path::Path::new(first)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_lowercase();
-    let kind_lbl = match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "gif" | "svg" => "Image file",
-        "pdf" => "PDF document",
-        "mp4" | "mkv" | "mov" | "webm" => "Video file",
-        "mp3" | "wav" | "flac" => "Audio file",
-        "zip" | "rar" | "7z" | "tar" | "gz" => "Archive",
-        "rs" => "Rust source",
-        "ts" | "tsx" | "js" | "py" | "svelte" => "Code file",
-        "twbx" | "xlsx" | "csv" | "json" => "Data file",
-        "" => "Folder",
-        _ => "File",
-    };
     let badge = if files.len() == 1 {
-        format!("{} copied", kind_lbl)
+        "File copied".into()
     } else {
-        format!("{} files copied ({})", files.len(), kind_lbl)
+        format!("{} files copied", files.len())
     };
     let preview = if files.len() == 1 {
         fname.to_string()
     } else {
-        format!("{} +{} more", fname, files.len() - 1)
+        format!("{} +{}", fname, files.len() - 1)
     };
     ClipCaptureEvent {
         badge,
         preview,
         kind: "file".into(),
         color_hex: None,
+        image_path: None,
+        image_dims: None,
+        is_screenshot: false,
     }
 }
 
@@ -320,14 +338,17 @@ unsafe fn owner_is_snipping_tool() -> bool {
         return false;
     }
     let path = String::from_utf16_lossy(&buf[..size as usize]).to_lowercase();
-    path.ends_with("screenclippinghost.exe") || path.ends_with("snippingtool.exe")
+    path.ends_with("screenclippinghost.exe")
+        || path.ends_with("snippingtool.exe")
+        || path.ends_with("sharex.exe")
+        || path.ends_with("flameshot.exe")
 }
 
-unsafe fn save_clipboard_dib(dir: &PathBuf) -> Option<String> {
+unsafe fn save_clipboard_dib(dir: &PathBuf, prefix: &str) -> Option<(String, u32, u32)> {
     let h = GetClipboardData(CF_DIB_FMT).ok()?;
     let hmem = windows::Win32::Foundation::HGLOBAL(h.0);
     let dib_size = GlobalSize(hmem);
-    if dib_size < 40 || dib_size > 25_000_000 {
+    if dib_size < 40 || dib_size > 32_000_000 {
         return None;
     }
     let ptr = GlobalLock(hmem) as *const u8;
@@ -338,6 +359,11 @@ unsafe fn save_clipboard_dib(dir: &PathBuf) -> Option<String> {
     let _ = GlobalUnlock(hmem);
 
     let bi_size = u32::from_le_bytes([dib[0], dib[1], dib[2], dib[3]]);
+    let bi_w = i32::from_le_bytes([dib[4], dib[5], dib[6], dib[7]]).unsigned_abs();
+    let bi_h = i32::from_le_bytes([dib[8], dib[9], dib[10], dib[11]]).unsigned_abs();
+    if bi_w == 0 || bi_h == 0 {
+        return None;
+    }
     let bi_bit_count = u16::from_le_bytes([dib[14], dib[15]]);
     let bi_clr_used = u32::from_le_bytes([dib[32], dib[33], dib[34], dib[35]]);
     let palette_bytes = if bi_clr_used > 0 {
@@ -357,16 +383,29 @@ unsafe fn save_clipboard_dib(dir: &PathBuf) -> Option<String> {
     bmp.extend_from_slice(&bf_off_bits.to_le_bytes());
     bmp.extend_from_slice(&dib);
 
-    let file = dir.join(format!("snip_{}.bmp", now_secs()));
+    // Prune oldest images if shelf exceeds 40 files
+    if let Ok(rd) = std::fs::read_dir(dir) {
+        let mut files: Vec<_> = rd
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("bmp"))
+            .collect();
+        if files.len() > 40 {
+            files.sort_by_key(|e| e.metadata().and_then(|m| m.modified()).ok());
+            for old in files.iter().take(files.len() - 36) {
+                let _ = std::fs::remove_file(old.path());
+            }
+        }
+    }
+
+    let file = dir.join(format!("{}_{}.bmp", prefix, now_millis()));
     std::fs::write(&file, bmp).ok()?;
-    Some(file.to_string_lossy().to_string())
+    Some((file.to_string_lossy().to_string(), bi_w, bi_h))
 }
 
 unsafe fn handle_clipboard_update() {
     let Some(ctx) = WATCHER_CTX.get() else {
         return;
     };
-    // Skip password-manager protected clipboard payloads
     if (ctx.fmt_exclude != 0 && IsClipboardFormatAvailable(ctx.fmt_exclude).is_ok())
         || (ctx.fmt_history != 0 && IsClipboardFormatAvailable(ctx.fmt_history).is_ok())
     {
@@ -376,7 +415,7 @@ unsafe fn handle_clipboard_update() {
         return;
     }
     let mut captured_ev: Option<ClipCaptureEvent> = None;
-    let mut snip_path: Option<String> = None;
+    let mut snip_info: Option<(String, u32, u32)> = None;
 
     if IsClipboardFormatAvailable(CF_HDROP_FMT).is_ok() {
         if let Ok(h) = GetClipboardData(CF_HDROP_FMT) {
@@ -393,7 +432,7 @@ unsafe fn handle_clipboard_update() {
                 }
                 if !paths.is_empty() {
                     let joined = paths.join("\n");
-                    let _ = ctx.store.insert_text(&joined);
+                    let _ = ctx.store.insert_with_kind(&joined, "file");
                     captured_ev = Some(easter_egg_for_files(&paths));
                 }
             }
@@ -415,23 +454,36 @@ unsafe fn handle_clipboard_update() {
             }
         }
     } else if IsClipboardFormatAvailable(CF_DIB_FMT).is_ok() {
-        if owner_is_snipping_tool() {
-            snip_path = save_clipboard_dib(&ctx.store.shelf_dir);
+        let is_snip = owner_is_snipping_tool();
+        let prefix = if is_snip { "shot" } else { "img" };
+        if let Some((path, w, h)) = save_clipboard_dib(&ctx.store.shelf_dir, prefix) {
+            let entry = format!("{}|{}x{}", path, w, h);
+            let _ = ctx.store.insert_with_kind(&entry, "image");
+            if is_snip {
+                snip_info = Some((path.clone(), w, h));
+            }
+            captured_ev = Some(ClipCaptureEvent {
+                badge: if is_snip { "Screenshot".into() } else { "Picture".into() },
+                preview: if is_snip {
+                    format!("{} × {} · Click to inspect", w, h)
+                } else {
+                    format!("{} × {}", w, h)
+                },
+                kind: "image".into(),
+                color_hex: None,
+                image_path: Some(path),
+                image_dims: Some((w, h)),
+                is_screenshot: is_snip,
+            });
         }
-        captured_ev = Some(ClipCaptureEvent {
-            badge: "Image copied to clipboard".into(),
-            preview: "Ready to paste (Ctrl+V)".into(),
-            kind: "image".into(),
-            color_hex: None,
-        });
     }
     let _ = CloseClipboard();
 
     if let Some(ev) = captured_ev {
         (ctx.on_change)(ev);
     }
-    if let Some(path) = snip_path {
-        (ctx.on_snip)(path);
+    if let Some((path, w, h)) = snip_info {
+        (ctx.on_snip)(path, w, h);
     }
 }
 
@@ -451,7 +503,7 @@ unsafe extern "system" fn clip_wnd_proc(
 pub fn spawn_clipboard_watcher<F, S>(store: Arc<ClipboardStore>, on_change: F, on_snip: S)
 where
     F: Fn(ClipCaptureEvent) + Send + Sync + 'static,
-    S: Fn(String) + Send + Sync + 'static,
+    S: Fn(String, u32, u32) + Send + Sync + 'static,
 {
     let fmt_exclude = unsafe {
         let w: Vec<u16> = "ExcludeClipboardContentFromMonitorProcessing\0"
@@ -531,8 +583,37 @@ pub fn write_clipboard_text(text: &str) -> bool {
     true
 }
 
+/// Restores a saved BMP file back onto the Windows clipboard as CF_DIB.
+pub fn write_clipboard_image_file(path: &str) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    if bytes.len() <= 54 || &bytes[0..2] != b"BM" {
+        return false;
+    }
+    let dib = &bytes[14..];
+    unsafe {
+        if OpenClipboard(HWND::default()).is_err() {
+            return false;
+        }
+        let _ = EmptyClipboard();
+        let Ok(hmem) = GlobalAlloc(GMEM_MOVEABLE, dib.len()) else {
+            let _ = CloseClipboard();
+            return false;
+        };
+        let dst = GlobalLock(hmem) as *mut u8;
+        if !dst.is_null() {
+            std::ptr::copy_nonoverlapping(dib.as_ptr(), dst, dib.len());
+            let _ = GlobalUnlock(hmem);
+            let _ = SetClipboardData(CF_DIB_FMT, HANDLE(hmem.0));
+        }
+        let _ = CloseClipboard();
+    }
+    true
+}
+
 pub fn send_ctrl_v() {
-    std::thread::sleep(std::time::Duration::from_millis(45));
+    std::thread::sleep(std::time::Duration::from_millis(55));
     let key = |vk: u16, up: bool| INPUT {
         r#type: INPUT_KEYBOARD,
         Anonymous: INPUT_0 {
@@ -545,7 +626,7 @@ pub fn send_ctrl_v() {
     };
     let inputs = [
         key(VK_CONTROL.0, false),
-        key(0x56, false), // 'V'
+        key(0x56, false),
         key(0x56, true),
         key(VK_CONTROL.0, true),
     ];

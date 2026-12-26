@@ -3,6 +3,8 @@ node_modules/
 dist/
 src-tauri/target/
 Kuro.exe
+Kuro.old
+.impeccable/review/
 *.log
 .DS_Store
 Thumbs.db

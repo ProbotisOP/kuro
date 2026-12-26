@@ -36,8 +36,9 @@ use system::{
 use ui::d2d::D2dRenderer;
 use ui::render::{render_frame, slider_kind_for};
 use ui::{
-    current_local_clock, Action, BarPosition, FocusInput, HealthMode, IdleStyle, RectF, ShellMode,
-    SliderKind, SubView, SurfaceTheme, Tab, UiState, UserPrefs, CANVAS_H, CANVAS_W,
+    current_local_clock_full, sample_wallpaper_accent, Action, BarPosition, FocusInput,
+    HealthMode, IdleStyle, RectF, ScreenshotPill, ShellMode, SliderKind, SubView, SurfaceTheme,
+    Tab, UiState, UserPrefs, CANVAS_H, CANVAS_W,
 };
 use updater::{ReleaseInfo, UpdateState};
 use win32_window::WindowController;
@@ -51,7 +52,9 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+use windows::Win32::System::ProcessStatus::{
+    GetProcessMemoryInfo, K32EmptyWorkingSet, PROCESS_MEMORY_COUNTERS,
+};
 use windows::Win32::System::Threading::{
     CreateMutexW, GetCurrentProcess, GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW,
     ReleaseMutex, TerminateProcess, WaitForSingleObject, PROCESS_NAME_WIN32,
@@ -61,7 +64,8 @@ use windows::Win32::UI::HiDpi::{
     GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, VK_BACK, VK_ESCAPE, VK_RETURN,
+    GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE,
+    VK_RETURN, VK_TAB, VK_UP,
 };
 use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, Shell_NotifyIconW, HDROP, NIF_ICON, NIF_MESSAGE,
@@ -77,8 +81,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CXSMICON, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, WM_APP,
     WM_CHAR, WM_CLOSE, WM_COMMAND, WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED,
     WM_DROPFILES, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSEXW, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 use workspaces::{WorkspacePreset, WorkspaceStore};
 
@@ -125,6 +129,8 @@ enum BgMsg {
     LanDrop(LanDropSnapshot),
     Notifs(NotificationsSnapshot, Option<NotificationItem>),
     Clips(Vec<ClipItem>, Option<ClipCaptureEvent>),
+    Screenshot(String, u32, u32),
+    WallpaperAccent([u8; 3]),
     Vitals(SystemVitals),
     Health(HealthReport),
     StorageRadar(StorageRadarReport),
@@ -146,6 +152,9 @@ enum BgMsg {
     },
     Feedback(String),
     ToggleDock,
+    OpenClipboard,
+    OpenQuick,
+    OpenSearch,
     ForceCollapse,
     CursorFromHook { x: i32, y: i32, lbutton_down: bool },
 }
@@ -166,6 +175,7 @@ struct Runtime {
     sys: Arc<SystemEngine>,
     pulses_enabled: Arc<AtomicBool>,
     last_dev_change: Instant,
+    last_ram_trim: Instant,
     last_audio_default: String,
     clock_ticks: u32,
     anim_active: bool,
@@ -411,6 +421,19 @@ impl Runtime {
         self.set_anim_rate(8);
     }
 
+    fn trim_working_set_if_due(&mut self) {
+        if self.ui.mode == ShellMode::Dormant
+            && Instant::now().duration_since(self.last_ram_trim) >= Duration::from_secs(45)
+        {
+            self.last_ram_trim = Instant::now();
+            self.renderer.trim_gpu();
+            unsafe {
+                let _ = K32EmptyWorkingSet(GetCurrentProcess());
+            }
+            self.ui.self_ram_mb = self_working_set_mb();
+        }
+    }
+
     fn stop_anim_if_idle(&mut self) {
         let now = Instant::now();
         let tuck_anim = self
@@ -418,13 +441,21 @@ impl Runtime {
             .tuck_anim_start
             .map(|t| now.saturating_duration_since(t) < Duration::from_millis(750))
             .unwrap_or(false);
+        let tab_moving = self.ui.tab_x_spring.is_moving()
+            || self.ui.tab_w_spring.is_moving()
+            || !self.ui.ripples.is_empty()
+            || self.ui.tab_wipe > 0.005
+            || self.ui.tab_slide_x.abs() > 0.25
+            || self.ui.active_slider.is_some();
         let fast_anim = self.ui.media.is_playing
             || tuck_anim
+            || tab_moving
             || self.ui.hover_since.is_some()
             || self.ui.leave_since.is_some()
             || self.ui.hud_until.map(|t| t > now).unwrap_or(false)
             || self.ui.toast_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
             || self.ui.clip_toast.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
+            || self.ui.screenshot_pill.as_ref().map(|s| s.until > now).unwrap_or(false)
             || self.ui.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
             || self.ui.music_toast.map(|t| t > now).unwrap_or(false)
             || self.ui.feedback_msg.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
@@ -432,8 +463,11 @@ impl Runtime {
             self.set_anim_rate(8);
             return;
         }
-        // Keep the tucked idle hairline (or live optical Liquid Glass backdrop) gently alive at low-CPU 30fps
-        if self.ui.is_tucked() || self.ui.prefs.theme == SurfaceTheme::Glass {
+        // Keep the tucked idle hairline, live Liquid Glass backdrop, or live Drop radar gently alive at 30fps
+        if self.ui.is_tucked()
+            || self.ui.prefs.theme.is_glass()
+            || (self.ui.mode == ShellMode::Panel && self.ui.lan_drop.running)
+        {
             self.set_anim_rate(33);
             return;
         }
@@ -519,6 +553,17 @@ impl Runtime {
         let tx = self.bg_tx.clone();
         let h = self.hwnd.0 as isize;
         match sub {
+            SubView::Quick => {
+                std::thread::spawn(move || {
+                    send_bg(&tx, h, BgMsg::Battery(system::get_battery_info()));
+                    send_bg(&tx, h, BgMsg::Volume(audio::get_master_volume(), false));
+                    send_bg(&tx, h, BgMsg::Brightness(brightness::get_brightness(), false));
+                    send_bg(&tx, h, BgMsg::Outputs(audio::list_output_devices()));
+                    let info = pulse::query_wifi_native().unwrap_or_else(system::get_wifi_info);
+                    send_bg(&tx, h, BgMsg::Wifi(info));
+                    send_bg(&tx, h, BgMsg::Bluetooth(system::query_bluetooth_batteries()));
+                });
+            }
             SubView::Volume => {
                 std::thread::spawn(move || {
                     send_bg(&tx, h, BgMsg::Volume(audio::get_master_volume(), false));
@@ -568,6 +613,7 @@ impl Runtime {
             self.ui.sub = SubView::None;
             self.ui.scroll_y = 0.0;
             self.win.set_typing_focus(false);
+            self.trim_working_set_if_due();
         }
         self.ui.mode = mode;
         self.ui.hover_since = None;
@@ -589,10 +635,7 @@ impl Runtime {
                 });
             }
             SliderKind::Brightness => {
-                self.ui.brightness = pct;
-                std::thread::spawn(move || {
-                    brightness::set_brightness(pct);
-                });
+                self.ui.brightness = brightness::set_brightness(pct);
             }
             SliderKind::MediaSeek => {
                 if self.ui.media.duration_secs > 1.0 {
@@ -616,6 +659,10 @@ impl Runtime {
                     send_bg(&tx, h, BgMsg::AppSessions(audio::set_app_session_volume(pid, pct)));
                 });
             }
+            SliderKind::GlassTint => {
+                self.ui.prefs.glass_tint = (pct as f32 / 100.0).clamp(0.0, 1.0);
+                self.ui.prefs.save(&self.dir);
+            }
         }
         self.dirty = true;
     }
@@ -627,27 +674,66 @@ impl Runtime {
             Action::ExpandPanel => self.set_mode(ShellMode::Panel),
             Action::CollapseDormant => self.set_mode(ShellMode::Dormant),
             Action::SelectTab(tab) => {
+                let prev_tab = self.ui.tab;
+                let was_sub = self.ui.sub != SubView::None;
                 self.ui.sub = SubView::None;
                 self.ui.tab = tab;
                 self.ui.clip_toast = None;
                 self.ui.focus = FocusInput::None;
                 self.ui.scroll_y = 0.0;
                 self.win.set_typing_focus(false);
+                if self.ui.mode == ShellMode::Panel && (prev_tab != tab || was_sub) {
+                    let dir = if was_sub {
+                        -1.0
+                    } else if tab.index() >= prev_tab.index() {
+                        1.0
+                    } else {
+                        -1.0
+                    };
+                    self.ui.trigger_tab_transition(dir);
+                }
                 if self.ui.mode != ShellMode::Panel {
                     self.set_mode(ShellMode::Panel);
                 } else {
                     self.trigger_tab_data(tab);
+                    self.ensure_anim();
                 }
                 self.dirty = true;
             }
+            Action::SelectHomeSegment(seg) => {
+                self.ui.home_seg = seg;
+                self.dirty = true;
+            }
+            Action::SelectClipFilter(cf) => {
+                self.ui.clip_filter = cf;
+                self.ui.clip_selected = 0;
+                self.ui.scroll_y = 0.0;
+                self.dirty = true;
+            }
+            Action::SelectClipIndex(idx) => {
+                self.ui.clip_selected = idx;
+                self.dirty = true;
+            }
             Action::ToggleSubView(sv) => {
+                if self.ui.mode != ShellMode::Panel {
+                    self.ui.sub = sv;
+                    self.set_mode(ShellMode::Panel);
+                    if sv == SubView::Search {
+                        self.ui.focus = FocusInput::Search;
+                        self.win.set_typing_focus(true);
+                    }
+                    self.trigger_sub_data(sv);
+                    return;
+                }
                 if self.ui.sub == sv {
                     self.ui.sub = SubView::None;
                     self.ui.focus = FocusInput::None;
                     self.win.set_typing_focus(false);
+                    self.ui.trigger_tab_transition(-1.0);
                 } else {
                     self.ui.sub = sv;
                     self.ui.scroll_y = 0.0;
+                    self.ui.trigger_tab_transition(1.0);
                     if sv == SubView::Search {
                         self.ui.focus = FocusInput::Search;
                         self.win.set_typing_focus(true);
@@ -772,10 +858,50 @@ impl Runtime {
                 self.ui.toast_banner = Some((item, Instant::now() + Duration::from_secs(6)));
                 self.ensure_anim();
             }
+            Action::ShareFileDrop(path) => {
+                let p = PathBuf::from(path);
+                if p.is_file() && self.lan_drop.add_files(vec![p]) > 0 {
+                    if !self.lan_drop.is_running() {
+                        self.start_lan_drop_now();
+                    } else {
+                        self.ui.lan_drop = self.lan_drop.snapshot();
+                    }
+                    self.ui.screenshot_pill = None;
+                    self.ui.screenshot_expanded = false;
+                    self.ui.sub = SubView::None;
+                    self.ui.tab = Tab::Drop;
+                    self.set_mode(ShellMode::Panel);
+                    self.ui.set_feedback("Shared to LAN Drop");
+                }
+            }
             Action::CopyText(txt) => {
                 clipboard::write_clipboard_text(&txt);
                 self.ui.set_feedback("Copied to clipboard");
                 self.ensure_anim();
+            }
+            Action::CopyImageFile(path) => {
+                if clipboard::write_clipboard_image_file(&path) {
+                    self.ui.set_feedback("Image copied");
+                } else {
+                    self.ui.set_feedback("Could not copy image");
+                }
+                self.ensure_anim();
+            }
+            Action::DismissScreenshot => {
+                self.ui.screenshot_pill = None;
+                self.ui.screenshot_expanded = false;
+            }
+            Action::TakeScreenshot => {
+                self.set_mode(ShellMode::Dormant);
+                std::thread::spawn(|| {
+                    system::open_target("ms-screenclip:");
+                });
+            }
+            Action::LockWorkstation => {
+                self.set_mode(ShellMode::Dormant);
+                std::thread::spawn(|| {
+                    let _ = system::run_shell_command("rundll32.exe user32.dll,LockWorkStation");
+                });
             }
             Action::OpenExternal(target) => {
                 std::thread::spawn(move || system::open_target(&target));
@@ -886,9 +1012,15 @@ impl Runtime {
                 self.ui.caffeine = self.sys.set_caffeine(&mode);
                 self.ui.set_feedback(format!("Keep Awake: {}", mode));
             }
-            Action::PasteClip { content, plain } => {
-                let t = if plain { content.replace('\r', "") } else { content };
-                if clipboard::write_clipboard_text(&t) {
+            Action::PasteClip { content, kind, plain } => {
+                let ok = if kind == "image" {
+                    let p = content.rsplit_once('|').map(|(a, _)| a).unwrap_or(&content);
+                    clipboard::write_clipboard_image_file(p)
+                } else {
+                    let t = if plain { content.replace('\r', "") } else { content };
+                    clipboard::write_clipboard_text(&t)
+                };
+                if ok {
                     self.set_mode(ShellMode::Dormant);
                     self.win.restore_previous_foreground();
                     std::thread::spawn(clipboard::send_ctrl_v);
@@ -987,7 +1119,7 @@ impl Runtime {
             Action::SetTheme(theme) => {
                 self.ui.prefs.theme = theme;
                 self.ui.prefs.save(&self.dir);
-                if theme == SurfaceTheme::Glass {
+                if theme.is_glass() {
                     self.renderer.set_capture_excluded(true);
                     let _ = self.renderer.poll_live_backdrop();
                     self.ensure_anim();
@@ -995,6 +1127,38 @@ impl Runtime {
                     self.renderer.release_live_backdrop();
                     self.renderer.set_capture_excluded(false);
                 }
+            }
+            Action::ToggleDarkLight => {
+                let next = if self.ui.prefs.theme == SurfaceTheme::Light {
+                    SurfaceTheme::Glass
+                } else {
+                    SurfaceTheme::Light
+                };
+                self.handle_action(Action::SetTheme(next));
+                return;
+            }
+            Action::SetAccentOverride(opt) => {
+                self.ui.prefs.manual_accent = opt;
+                self.ui.prefs.save(&self.dir);
+                if opt.is_none() {
+                    let tx_w = self.bg_tx.clone();
+                    let h_w = self.hwnd.0 as isize;
+                    std::thread::spawn(move || {
+                        send_bg(&tx_w, h_w, BgMsg::WallpaperAccent(sample_wallpaper_accent()));
+                    });
+                }
+            }
+            Action::SetMotionStyle(ms) => {
+                self.ui.prefs.motion_style = ms;
+                self.ui.prefs.save(&self.dir);
+            }
+            Action::SetMotionSpeed(ms) => {
+                self.ui.prefs.motion_speed = ms;
+                self.ui.prefs.save(&self.dir);
+            }
+            Action::SetGlassTint(pct) => {
+                self.ui.prefs.glass_tint = (pct as f32 / 100.0).clamp(0.0, 1.0);
+                self.ui.prefs.save(&self.dir);
             }
             Action::SetIdleStyle(style) => {
                 self.ui.prefs.idle_style = style;
@@ -1243,9 +1407,28 @@ impl Runtime {
                     self.ui.clips = c;
                     if let Some(ev) = cap {
                         self.ui.touch_interaction();
-                        self.ui.clip_toast = Some((ev, Instant::now() + Duration::from_millis(2300)));
+                        if !ev.is_screenshot {
+                            self.ui.clip_toast = Some((ev, Instant::now() + Duration::from_millis(2400)));
+                        }
                         self.ensure_anim();
                     }
+                    self.dirty = true;
+                }
+                BgMsg::Screenshot(path, w, h) => {
+                    self.ui.touch_interaction();
+                    self.ui.clip_toast = None;
+                    self.ui.screenshot_expanded = false;
+                    self.ui.screenshot_pill = Some(ScreenshotPill {
+                        path,
+                        width: w,
+                        height: h,
+                        until: Instant::now() + Duration::from_secs(9),
+                    });
+                    self.dirty = true;
+                    self.ensure_anim();
+                }
+                BgMsg::WallpaperAccent(rgb) => {
+                    self.ui.wallpaper_rgb = rgb;
                     self.dirty = true;
                 }
                 BgMsg::Vitals(v) => {
@@ -1412,6 +1595,33 @@ impl Runtime {
                         self.set_mode(ShellMode::Panel);
                     }
                 }
+                BgMsg::OpenClipboard => {
+                    self.ui.sub = SubView::None;
+                    self.ui.tab = Tab::Clipboard;
+                    self.ui.clip_selected = 0;
+                    self.ui.scroll_y = 0.0;
+                    self.set_mode(ShellMode::Panel);
+                    self.ui.focus = FocusInput::Clipboard;
+                    self.win.set_typing_focus(true);
+                    self.trigger_tab_data(Tab::Clipboard);
+                }
+                BgMsg::OpenQuick => {
+                    if self.ui.mode == ShellMode::Panel && self.ui.sub == SubView::Quick {
+                        self.set_mode(ShellMode::Dormant);
+                    } else {
+                        self.ui.sub = SubView::Quick;
+                        self.set_mode(ShellMode::Panel);
+                        self.trigger_sub_data(SubView::Quick);
+                    }
+                }
+                BgMsg::OpenSearch => {
+                    self.ui.sub = SubView::Search;
+                    self.ui.search_selected = 0;
+                    self.set_mode(ShellMode::Panel);
+                    self.ui.focus = FocusInput::Search;
+                    self.win.set_typing_focus(true);
+                    self.trigger_sub_data(SubView::Search);
+                }
                 BgMsg::ForceCollapse => {
                     self.set_mode(ShellMode::Dormant);
                 }
@@ -1447,12 +1657,24 @@ impl Runtime {
             // While a live actionable banner (Download Reveal, OTP toast, Clip toast, Pulse) is up,
             // do NOT auto-expand into Peek on hover — keep it rock-steady solely for its action button!
             let now = Instant::now();
-            let banner_active = self.ui.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
+            let has_shot = self.ui.screenshot_pill.as_ref().map(|s| s.until > now).unwrap_or(false);
+            let banner_active = has_shot
+                || self.ui.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
                 || self.ui.toast_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
                 || self.ui.clip_toast.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
             if inside {
                 self.ui.cursor_inside = true;
                 self.ui.leave_since = None;
+                if has_shot && self.ui.mode == ShellMode::Dormant {
+                    if !self.ui.screenshot_expanded {
+                        self.ui.screenshot_expanded = true;
+                        self.dirty = true;
+                        self.ensure_anim();
+                    }
+                    if let Some(sp) = self.ui.screenshot_pill.as_mut() {
+                        sp.until = now + Duration::from_secs(7);
+                    }
+                }
                 if self.ui.mode != ShellMode::Dormant {
                     self.ui.touch_interaction();
                 }
@@ -1465,6 +1687,11 @@ impl Runtime {
                     self.ensure_anim();
                 }
             } else {
+                if self.ui.screenshot_expanded {
+                    self.ui.screenshot_expanded = false;
+                    self.dirty = true;
+                    self.ensure_anim();
+                }
                 if self.ui.cursor_inside {
                     self.ui.cursor_inside = false;
                     self.ui.hover_since = None;
@@ -1555,6 +1782,11 @@ impl Runtime {
             self.ui.clip_toast = None;
             self.dirty = true;
         }
+        if self.ui.screenshot_pill.as_ref().map(|s| s.until <= now).unwrap_or(false) {
+            self.ui.screenshot_pill = None;
+            self.ui.screenshot_expanded = false;
+            self.dirty = true;
+        }
         if self.ui.pulse_banner.as_ref().map(|(_, t)| *t <= now).unwrap_or(false) {
             self.ui.pulse_banner = None;
             self.ui.hover_since = None;
@@ -1587,7 +1819,7 @@ impl Runtime {
             self.ui.breath_phase = (self.ui.breath_phase + dt * speed) % std::f32::consts::TAU;
         }
 
-        let glass_updated = if self.ui.prefs.theme == SurfaceTheme::Glass {
+        let glass_updated = if self.ui.prefs.theme.is_glass() {
             self.renderer.poll_live_backdrop()
         } else {
             false
@@ -1715,10 +1947,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         rt.tick_anim();
                     } else if tid == TIMER_CLOCK {
                         rt.clock_ticks = rt.clock_ticks.wrapping_add(1);
-                        let (ct, cd) = current_local_clock();
+                        let (ct, c24, cd, greet) = current_local_clock_full();
                         let clock_changed = ct != rt.ui.clock_time;
                         rt.ui.clock_time = ct;
+                        rt.ui.clock_24 = c24;
                         rt.ui.clock_date = cd;
+                        rt.ui.greeting_text = greet;
                         rt.ui.self_ram_mb = self_working_set_mb();
 
                         let now = Instant::now();
@@ -1793,13 +2027,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                         .find(|h| h.rect.contains(lx, ly))
                         .cloned();
                     if let Some(hr) = hit {
+                        rt.ui.pressed_rect = Some(hr.rect);
+                        if !hr.is_slider {
+                            let is_light = rt.ui.prefs.theme == SurfaceTheme::Light;
+                            rt.ui.spawn_ripple(hr.rect, hr.clip_rad, lx, ly, is_light);
+                        }
                         if hr.is_slider {
                             if let Some(kind) = slider_kind_for(&hr.action) {
-                                rt.ui.active_slider = Some((hr.rect, kind));
+                                let track = hr.slider_track.unwrap_or(hr.rect);
+                                rt.ui.active_slider = Some((track, kind));
                                 unsafe {
                                     SetCapture(hwnd);
                                 }
-                                rt.apply_slider(hr.rect, kind, lx);
+                                rt.apply_slider(track, kind, lx);
+                                rt.ensure_anim();
                             }
                         } else {
                             rt.handle_action(hr.action);
@@ -1817,10 +2058,17 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         WM_LBUTTONUP => {
             RT.with(|cell| {
                 if let Some(rt) = cell.borrow_mut().as_mut() {
+                    let had_press = rt.ui.pressed_rect.take().is_some();
                     if rt.ui.active_slider.take().is_some() {
                         unsafe {
                             let _ = ReleaseCapture();
                         }
+                        rt.dirty = true;
+                        rt.ensure_anim();
+                        rt.render_now();
+                    } else if had_press {
+                        rt.dirty = true;
+                        rt.render_now();
                     }
                 }
             });
@@ -1830,11 +2078,27 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let delta = ((wparam.0 >> 16) as i16) as f32;
             RT.with(|cell| {
                 if let Some(rt) = cell.borrow_mut().as_mut() {
-                    if rt.ui.mode == ShellMode::Panel
-                        && matches!(rt.ui.tab, Tab::Clipboard | Tab::Home | Tab::Health | Tab::Drop)
-                    {
-                        rt.ui.scroll_y = (rt.ui.scroll_y - delta * 0.35).clamp(0.0, 500.0);
-                        rt.render_now();
+                    if rt.ui.mode == ShellMode::Panel && delta.abs() > 1.0 {
+                        let over_top_menu = rt.ui.top_menu_rect.contains(rt.ui.hover_x, rt.ui.hover_y);
+                        let non_scroll_body = rt.ui.sub == SubView::None
+                            && !matches!(rt.ui.tab, Tab::Clipboard | Tab::Home | Tab::Drop);
+                        if over_top_menu || non_scroll_body {
+                            let step: isize = if delta < 0.0 { 1 } else { -1 };
+                            let next = rt.ui.tab.step(step);
+                            rt.ui.sub = SubView::None;
+                            rt.ui.tab = next;
+                            rt.ui.focus = FocusInput::None;
+                            rt.ui.scroll_y = 0.0;
+                            rt.win.set_typing_focus(false);
+                            rt.ui.trigger_tab_transition(step as f32);
+                            rt.trigger_tab_data(next);
+                            rt.dirty = true;
+                            rt.ensure_anim();
+                            rt.render_now();
+                        } else if matches!(rt.ui.tab, Tab::Clipboard | Tab::Home | Tab::Drop) {
+                            rt.ui.scroll_y = (rt.ui.scroll_y - delta * 0.35).clamp(0.0, 500.0);
+                            rt.render_now();
+                        }
                     }
                 }
             });
@@ -1872,42 +2136,80 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         }
         WM_KEYDOWN => {
             let vk = wparam.0 as u16;
+            let ctrl = unsafe { (GetKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0 };
             RT.with(|cell| {
                 if let Some(rt) = cell.borrow_mut().as_mut() {
                     if vk == VK_ESCAPE.0 {
                         rt.set_mode(ShellMode::Dormant);
                         rt.render_now();
-                    } else if vk == VK_BACK.0 {
-                        match rt.ui.focus {
-                            FocusInput::Search => {
-                                rt.ui.search_query.pop();
-                                rt.on_text_changed();
-                            }
-                            FocusInput::Clipboard => {
-                                rt.ui.clip_query.pop();
-                                rt.on_text_changed();
-                            }
-                            FocusInput::WorkspaceName => {
-                                rt.ui.ws_name_input.pop();
-                                rt.dirty = true;
-                            }
-                            FocusInput::None => {}
-                        }
-                        rt.render_now();
-                    } else if vk == VK_RETURN.0 {
-                        match rt.ui.focus {
-                            FocusInput::WorkspaceName => {
-                                rt.handle_action(Action::SaveWorkspace);
+                    } else if rt.ui.mode == ShellMode::Panel && rt.ui.sub == SubView::None && rt.ui.tab == Tab::Clipboard {
+                        let filtered = rt.ui.filtered_clips();
+                        if vk == VK_DOWN.0 && !filtered.is_empty() {
+                            rt.ui.clip_selected = (rt.ui.clip_selected + 1).min(filtered.len() - 1);
+                            rt.render_now();
+                        } else if vk == VK_UP.0 {
+                            rt.ui.clip_selected = rt.ui.clip_selected.saturating_sub(1);
+                            rt.render_now();
+                        } else if vk == VK_RETURN.0 {
+                            if let Some(sel) = filtered.get(rt.ui.clip_selected).cloned() {
+                                if ctrl {
+                                    if sel.kind == "image" {
+                                        let p = sel.image_info().map(|(p, _)| p.to_string()).unwrap_or_default();
+                                        rt.handle_action(Action::CopyImageFile(p));
+                                    } else {
+                                        rt.handle_action(Action::CopyText(sel.content));
+                                    }
+                                } else {
+                                    rt.handle_action(Action::PasteClip { content: sel.content, kind: sel.kind, plain: false });
+                                }
                                 rt.render_now();
                             }
-                            FocusInput::Search => {
-                                if let Some(first) = rt.ui.search_hits.first().cloned() {
-                                    rt.handle_action(Action::OpenExternal(first.path));
-                                    rt.render_now();
-                                }
+                        } else if ctrl && vk == 0x50 {
+                            // Ctrl+P -> Keep / Pin
+                            if let Some(sel) = filtered.get(rt.ui.clip_selected) {
+                                rt.handle_action(Action::TogglePinClip(sel.id));
+                                rt.render_now();
                             }
-                            _ => {}
+                        } else if vk == VK_DELETE.0 {
+                            if let Some(sel) = filtered.get(rt.ui.clip_selected) {
+                                rt.handle_action(Action::DeleteClip(sel.id));
+                                rt.render_now();
+                            }
+                        } else if ctrl && vk == VK_TAB.0 {
+                            let next = rt.ui.clip_filter.next();
+                            rt.handle_action(Action::SelectClipFilter(next));
+                            rt.render_now();
+                        } else if vk == VK_BACK.0 && rt.ui.focus == FocusInput::Clipboard {
+                            rt.ui.clip_query.pop();
+                            rt.on_text_changed();
+                            rt.render_now();
                         }
+                    } else if rt.ui.mode == ShellMode::Panel && rt.ui.sub == SubView::Search {
+                        if vk == VK_DOWN.0 && !rt.ui.search_hits.is_empty() {
+                            rt.ui.search_selected = (rt.ui.search_selected + 1).min(rt.ui.search_hits.len() - 1);
+                            rt.render_now();
+                        } else if vk == VK_UP.0 {
+                            rt.ui.search_selected = rt.ui.search_selected.saturating_sub(1);
+                            rt.render_now();
+                        } else if vk == VK_RETURN.0 {
+                            if let Some(hit) = rt.ui.search_hits.get(rt.ui.search_selected).cloned() {
+                                rt.handle_action(Action::OpenExternal(hit.path));
+                                rt.render_now();
+                            }
+                        } else if vk == VK_BACK.0 && rt.ui.focus == FocusInput::Search {
+                            rt.ui.search_query.pop();
+                            rt.on_text_changed();
+                            rt.render_now();
+                        }
+                    } else if vk == VK_BACK.0 {
+                        if rt.ui.focus == FocusInput::WorkspaceName {
+                            rt.ui.ws_name_input.pop();
+                            rt.dirty = true;
+                            rt.render_now();
+                        }
+                    } else if vk == VK_RETURN.0 && rt.ui.focus == FocusInput::WorkspaceName {
+                        rt.handle_action(Action::SaveWorkspace);
+                        rt.render_now();
                     }
                 }
             });
@@ -1978,11 +2280,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
-        WM_DISPLAYCHANGE => {
+        WM_DISPLAYCHANGE | WM_SETTINGCHANGE => {
             RT.with(|cell| {
                 if let Some(rt) = cell.borrow_mut().as_mut() {
                     rt.win.recenter_primary();
                     rt.renderer.on_display_changed();
+                    let tx = rt.bg_tx.clone();
+                    let h = rt.hwnd.0 as isize;
+                    std::thread::spawn(move || {
+                        send_bg(&tx, h, BgMsg::WallpaperAccent(sample_wallpaper_accent()));
+                    });
                     rt.render_now();
                 }
             });
@@ -2108,6 +2415,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 }
 
 pub fn run() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(idx) = args.iter().position(|a| a == "--shot" || a == "--demo-assets") {
+        if let Some(out_dir) = args.get(idx + 1) {
+            run_preview_shots(out_dir, args[idx] == "--demo-assets");
+            return;
+        }
+    }
     let Some(_instance_guard) = acquire_single_instance() else {
         return;
     };
@@ -2195,7 +2509,7 @@ pub fn run() {
     add_tray_icon(hwnd);
 
     let mut renderer = D2dRenderer::new(hwnd, dpi_scale).expect("init Direct2D + DirectComposition");
-    if prefs.theme == SurfaceTheme::Glass {
+    if prefs.theme.is_glass() {
         renderer.set_capture_excluded(true);
         let _ = renderer.poll_live_backdrop();
     }
@@ -2241,6 +2555,18 @@ pub fn run() {
                         HookEvent::ToggleDock => {
                             win_h.capture_foreground_if_other();
                             send_bg(&tx, hwnd_raw, BgMsg::ToggleDock);
+                        }
+                        HookEvent::OpenClipboard => {
+                            win_h.capture_foreground_if_other();
+                            send_bg(&tx, hwnd_raw, BgMsg::OpenClipboard);
+                        }
+                        HookEvent::OpenQuick => {
+                            win_h.capture_foreground_if_other();
+                            send_bg(&tx, hwnd_raw, BgMsg::OpenQuick);
+                        }
+                        HookEvent::OpenSearch => {
+                            win_h.capture_foreground_if_other();
+                            send_bg(&tx, hwnd_raw, BgMsg::OpenSearch);
                         }
                         HookEvent::CursorMove { x, y, lbutton_down } => {
                             let inside = win_h.cursor_in_hit_rect(x, y);
@@ -2318,16 +2644,19 @@ pub fn run() {
         });
     }
 
-    // 4. Event-Driven Clipboard Watcher
+    // 4. Event-Driven Clipboard Watcher + Screenshot Pill
     {
         let tx = bg_tx.clone();
+        let tx_s = bg_tx.clone();
         let cs = Arc::clone(&clip_store);
         clipboard::spawn_clipboard_watcher(
             Arc::clone(&clip_store),
             move |ev| {
                 send_bg(&tx, hwnd_raw, BgMsg::Clips(cs.list(""), Some(ev)));
             },
-            move |_| {},
+            move |path, w, h| {
+                send_bg(&tx_s, hwnd_raw, BgMsg::Screenshot(path, w, h));
+            },
         );
     }
 
@@ -2356,12 +2685,14 @@ pub fn run() {
         });
     }
 
-    // Initial background snapshot of battery + volume + native Wi-Fi
+    // Initial background snapshot of battery + volume + native Wi-Fi + wallpaper palette
     {
         let tx = bg_tx.clone();
         std::thread::spawn(move || {
+            send_bg(&tx, hwnd_raw, BgMsg::WallpaperAccent(sample_wallpaper_accent()));
             send_bg(&tx, hwnd_raw, BgMsg::Battery(system::get_battery_info()));
             send_bg(&tx, hwnd_raw, BgMsg::Volume(audio::get_master_volume(), false));
+            send_bg(&tx, hwnd_raw, BgMsg::Brightness(brightness::get_brightness(), false));
             if let Some(w) = pulse::query_wifi_native() {
                 send_bg(&tx, hwnd_raw, BgMsg::Wifi(w));
             }
@@ -2384,6 +2715,7 @@ pub fn run() {
         sys: sys_engine,
         pulses_enabled,
         last_dev_change: Instant::now() - Duration::from_secs(10),
+        last_ram_trim: Instant::now() - Duration::from_secs(30),
         last_audio_default,
         clock_ticks: 0,
         anim_active: false,
@@ -2392,7 +2724,7 @@ pub fn run() {
         dirty: true,
     };
     rt.render_now();
-    if rt.ui.is_tucked() || rt.ui.prefs.theme == SurfaceTheme::Glass {
+    if rt.ui.is_tucked() || rt.ui.prefs.theme.is_glass() {
         rt.set_anim_rate(33);
     }
 
@@ -2407,5 +2739,323 @@ pub fn run() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+    }
+}
+
+unsafe extern "system" fn preview_wnd_proc(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    DefWindowProcW(hwnd, msg, wparam, lparam)
+}
+
+fn run_preview_shots(out_dir: &str, transparent: bool) {
+    let _ = std::fs::create_dir_all(out_dir);
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+    }
+    let class_name = wide("KuroShotPreviewClass");
+    let hwnd = unsafe {
+        let hinst: HINSTANCE = GetModuleHandleW(None).unwrap_or_default().into();
+        let wc = WNDCLASSEXW {
+            cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            lpfnWndProc: Some(preview_wnd_proc),
+            hInstance: hinst,
+            lpszClassName: PCWSTR(class_name.as_ptr()),
+            ..Default::default()
+        };
+        RegisterClassExW(&wc);
+        CreateWindowExW(
+            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            PCWSTR(class_name.as_ptr()),
+            PCWSTR::null(),
+            WS_POPUP,
+            0,
+            0,
+            (CANVAS_W * 1.5) as i32,
+            (CANVAS_H * 1.5) as i32,
+            None,
+            None,
+            hinst,
+            None,
+        )
+        .expect("preview hwnd")
+    };
+    let mut renderer = D2dRenderer::new(hwnd, 1.5).expect("preview renderer");
+    let mut ui = UiState::new(UserPrefs::default());
+    ui.user_name = "Satnam".into();
+    ui.prefs.idle_style = IdleStyle::Island;
+    ui.prefs.glass_tint = 0.62;
+    ui.wallpaper_rgb = [139, 124, 246];
+    ui.media = MediaSnapshot {
+        active: true,
+        app_id: "Spotify".into(),
+        app_label: "Spotify".into(),
+        title: "Northern Lights".into(),
+        artist: "The Quiet Hours".into(),
+        album: "Nightfall".into(),
+        is_playing: true,
+        position_secs: 83.0,
+        duration_secs: 214.0,
+        thumbnail_b64: None,
+        accent_rgb: [196, 152, 92],
+        sessions: vec![],
+    };
+    ui.spectrum = [0.35, 0.72, 0.55, 0.92, 0.64, 0.80, 0.45, 0.30];
+    ui.wifi = WifiInfo { connected: true, ssid: "Studio 5G".into(), signal_pct: 92 };
+    ui.battery = BatteryInfo { percent: 84, charging: false, has_battery: true };
+    ui.volume = VolumeState { level: 72, muted: false };
+    ui.brightness = 78;
+    ui.outputs = vec![AudioDevice { id: "1".into(), name: "Studio Headphones".into(), is_default: true }];
+    ui.bt_batteries = vec![BluetoothBattery { name: "WH-1000XM5".into(), battery: 82 }];
+    let now_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let sample_img = std::path::Path::new("docs/assets/win11-bloom.jpg")
+        .canonicalize()
+        .ok()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    ui.clips = vec![
+        ClipItem { id: 1, content: "Meet at the north entrance, 13:00".into(), kind: "text".into(), pinned: true, created_at: now_ts - 20 },
+        ClipItem { id: 2, content: "https://github.com/ProbotisOP/kuro".into(), kind: "url".into(), pinned: false, created_at: now_ts - 45 },
+        ClipItem { id: 3, content: "C:\\Users\\satna\\Downloads\\demo-reel.mp4".into(), kind: "file".into(), pinned: false, created_at: now_ts - 120 },
+        ClipItem { id: 4, content: "#8B7CF6".into(), kind: "color".into(), pinned: false, created_at: now_ts - 360 },
+        ClipItem { id: 5, content: "{\"service\":\"kuro\",\"native\":true,\"webview\":0}".into(), kind: "json".into(), pinned: false, created_at: now_ts - 540 },
+    ];
+    if !sample_img.is_empty() {
+        ui.clips.insert(
+            1,
+            ClipItem {
+                id: 9,
+                content: format!("{}|1920x1080", sample_img),
+                kind: "image".into(),
+                pinned: false,
+                created_at: now_ts - 30,
+            },
+        );
+    }
+    ui.notifs = NotificationsSnapshot {
+        items: vec![
+            NotificationItem { id: "1".into(), app: "Messages".into(), title: "Login code".into(), body: "Your verification code is 482913".into(), created_at: now_ts as u64, read: false },
+            NotificationItem { id: "2".into(), app: "GitHub".into(), title: "Release published".into(), body: "Kuro v0.2.3 native binary uploaded".into(), created_at: (now_ts - 180) as u64, read: false },
+        ],
+        unread: 2,
+        win_listener_status: "allowed".into(),
+    };
+    ui.vitals = SystemVitals { cpu_pct: 24.0, mem_used_gb: 11.4, mem_total_gb: 32.0, mem_pct: 36.0, net_rx_kbps: 142.0, net_tx_kbps: 24.0 };
+    ui.health = Some(HealthReport {
+        status: "healthy".into(),
+        headline: "System running cool & responsive".into(),
+        suggestion: "Memory headroom comfortable · 20.6 GB free".into(),
+        disk_c_free_gb: 312.0,
+        disk_c_total_gb: 952.0,
+        top_cpu: vec![],
+        top_mem: vec![
+            system::TopCulprit { name: "chrome.exe".into(), pid: 4102, cpu_pct: 6.0, mem_mb: 1420.0, proc_count: 14 },
+            system::TopCulprit { name: "Code.exe".into(), pid: 7810, cpu_pct: 4.0, mem_mb: 980.0, proc_count: 8 },
+            system::TopCulprit { name: "Discord.exe".into(), pid: 9012, cpu_pct: 1.0, mem_mb: 410.0, proc_count: 4 },
+        ],
+    });
+    ui.ai_usage = Some(AiUsageSnapshot {
+        month_spend_usd: 42.80,
+        month_forecast_usd: 56.0,
+        today_spend_usd: 3.40,
+        today_sessions: 12,
+        updated_at: now_ts as u64,
+        tools: vec![
+            ai_usage::ToolQuota {
+                id: "claude".into(),
+                name: "Claude Code".into(),
+                badge: "PRO".into(),
+                subtitle: "Resets in 2h 18m".into(),
+                primary: ai_usage::QuotaWindow { label: "5h Window".into(), pct: 34.0, detail: "34%".into(), reset_text: "2h 18m".into() },
+                secondary: ai_usage::QuotaWindow { label: "7-day quota".into(), pct: 48.0, detail: "48%".into(), reset_text: "4d".into() },
+                today_usd: 1.85,
+                month_usd: 22.40,
+                has_activity: true,
+            },
+            ai_usage::ToolQuota {
+                id: "codex".into(),
+                name: "Codex".into(),
+                badge: "PLUS".into(),
+                subtitle: "Resets in 3h 40m".into(),
+                primary: ai_usage::QuotaWindow { label: "5h Window".into(), pct: 22.0, detail: "22%".into(), reset_text: "3h 40m".into() },
+                secondary: ai_usage::QuotaWindow { label: "7-day quota".into(), pct: 31.0, detail: "31%".into(), reset_text: "5d".into() },
+                today_usd: 0.95,
+                month_usd: 12.10,
+                has_activity: true,
+            },
+            ai_usage::ToolQuota {
+                id: "antigravity".into(),
+                name: "Antigravity".into(),
+                badge: "LIVE".into(),
+                subtitle: "Active session".into(),
+                primary: ai_usage::QuotaWindow { label: "5h Window".into(), pct: 61.0, detail: "61%".into(), reset_text: "1h 12m".into() },
+                secondary: ai_usage::QuotaWindow { label: "7-day quota".into(), pct: 54.0, detail: "54%".into(), reset_text: "3d".into() },
+                today_usd: 0.60,
+                month_usd: 8.30,
+                has_activity: true,
+            },
+        ],
+    });
+    let qr = qrcodegen::QrCode::encode_text("http://192.168.1.42:47830/kuro", qrcodegen::QrCodeEcc::Low).ok();
+    let (qr_size, qr_modules) = if let Some(q) = qr {
+        let sz = q.size() as usize;
+        let mut mods = Vec::with_capacity(sz * sz);
+        for y in 0..sz {
+            for x in 0..sz {
+                mods.push(q.get_module(x as i32, y as i32));
+            }
+        }
+        (sz, mods)
+    } else {
+        (0, vec![])
+    };
+    ui.lan_drop = LanDropSnapshot {
+        running: true,
+        url: "http://192.168.1.42:47830".into(),
+        qr_size,
+        qr_modules,
+        total_received: 2,
+        error: None,
+        items: vec![
+            lan_drop::DropItemSummary { id: "d1".into(), name: "IMG_4821.jpg".into(), size_label: "4.2 MB".into(), ext_badge: "JPG".into(), downloads: 0, is_text: false, is_incoming: true, path: Some("C:\\Downloads\\KuroDrop\\IMG_4821.jpg".into()), text: None },
+            lan_drop::DropItemSummary { id: "d2".into(), name: "Kuro-v0.2.3.exe".into(), size_label: "3.5 MB".into(), ext_badge: "EXE".into(), downloads: 1, is_text: false, is_incoming: false, path: Some("C:\\kuro\\Kuro.exe".into()), text: None },
+            lan_drop::DropItemSummary { id: "d3".into(), name: "Wi-Fi staging note".into(), size_label: "128 B".into(), ext_badge: "TXT".into(), downloads: 2, is_text: true, is_incoming: false, path: None, text: Some("Ready on Wi-Fi".into()) },
+        ],
+    };
+    ui.workspaces = vec![
+        WorkspacePreset { id: "w1".into(), name: "Deep Coding".into(), windows: vec![workspaces::SavedWindow { app: "Code".into(), exe_path: "".into(), title: "".into(), x: 0, y: 0, w: 1200, h: 1000, maximized: false }; 3], saved_at: now_ts as u64 },
+        WorkspacePreset { id: "w2".into(), name: "Design Review".into(), windows: vec![workspaces::SavedWindow { app: "Figma".into(), exe_path: "".into(), title: "".into(), x: 0, y: 0, w: 1200, h: 1000, maximized: false }; 2], saved_at: now_ts as u64 },
+    ];
+    ui.servers = vec![
+        DevServer { port: 5173, pid: 1024, process: "vite (node.exe)".into(), url: "http://localhost:5173".into() },
+        DevServer { port: 3000, pid: 2048, process: "next-server".into(), url: "http://localhost:3000".into() },
+    ];
+    ui.search_query = "14 * 28".into();
+    ui.search_hits = vec![
+        SearchHit { name: "Visual Studio Code".into(), path: "C:\\Users\\satna\\AppData\\Local\\Programs\\VS Code".into(), kind: "app".into() },
+        SearchHit { name: "Windows Terminal".into(), path: "wt.exe".into(), kind: "app".into() },
+        SearchHit { name: "Kuro.exe".into(), path: "C:\\Users\\satna\\Desktop\\satnam\\kuro\\Kuro.exe".into(), kind: "file".into() },
+    ];
+
+    let snap_view = |r: &mut D2dRenderer, u: &mut UiState, file: &str, light: bool| {
+        let (w, h, y, rad) = u.target_dims();
+        u.w_spring.snap(w);
+        u.h_spring.snap(h);
+        u.y_spring.snap(y);
+        u.r_spring.snap(rad);
+        u.tab_spring_init = false;
+        render_frame(r, u);
+        render_frame(r, u);
+        let p = std::path::Path::new(out_dir).join(file);
+        r.save_backbuffer_png(&p.to_string_lossy(), light, transparent);
+    };
+
+    // Dormant states
+    ui.prefs.theme = SurfaceTheme::Glass;
+    ui.mode = ShellMode::Dormant;
+    ui.media.is_playing = false;
+    ui.lan_drop.running = false;
+    snap_view(&mut renderer, &mut ui, "dormant_idle.png", false);
+
+    ui.media.is_playing = true;
+    snap_view(&mut renderer, &mut ui, "dormant_media.png", false);
+
+    ui.toast_banner = Some((ui.notifs.items[0].clone(), Instant::now() + Duration::from_secs(60)));
+    snap_view(&mut renderer, &mut ui, "dormant_otp.png", false);
+    ui.toast_banner = None;
+
+    ui.hud_label = "Brightness".into();
+    ui.hud_value = 84;
+    ui.hud_until = Some(Instant::now() + Duration::from_secs(60));
+    snap_view(&mut renderer, &mut ui, "dormant_hud.png", false);
+    ui.hud_until = None;
+
+    if !sample_img.is_empty() {
+        ui.screenshot_pill = Some(ScreenshotPill {
+            path: sample_img.clone(),
+            width: 1920,
+            height: 1080,
+            until: Instant::now() + Duration::from_secs(60),
+        });
+        ui.screenshot_expanded = false;
+        snap_view(&mut renderer, &mut ui, "dormant_shot.png", false);
+        ui.screenshot_expanded = true;
+        snap_view(&mut renderer, &mut ui, "dormant_shot_open.png", false);
+        ui.screenshot_pill = None;
+        ui.screenshot_expanded = false;
+    }
+
+    // Peek Media
+    ui.mode = ShellMode::Peek;
+    snap_view(&mut renderer, &mut ui, "peek_media.png", false);
+
+    // Panel Views (Dark Glass — Violet Wallpaper)
+    ui.mode = ShellMode::Panel;
+    ui.lan_drop.running = true;
+    ui.sub = SubView::None;
+    ui.tab = Tab::Home;
+    snap_view(&mut renderer, &mut ui, "home_dark.png", false);
+
+    ui.sub = SubView::Quick;
+    ui.brightness = 78;
+    ui.volume.level = 72;
+    snap_view(&mut renderer, &mut ui, "quick_dark.png", false);
+
+    ui.brightness = 42;
+    ui.volume.level = 88;
+    snap_view(&mut renderer, &mut ui, "quick_dark_drag.png", false);
+    ui.brightness = 78;
+    ui.volume.level = 72;
+
+    ui.sub = SubView::None;
+    ui.tab = Tab::Clipboard;
+    ui.clip_selected = 1;
+    snap_view(&mut renderer, &mut ui, "clips_dark.png", false);
+    ui.clip_selected = 2;
+    snap_view(&mut renderer, &mut ui, "clips_dark_2.png", false);
+
+    ui.tab = Tab::Drop;
+    snap_view(&mut renderer, &mut ui, "drop_dark.png", false);
+
+    ui.tab = Tab::Limits;
+    snap_view(&mut renderer, &mut ui, "limits_dark.png", false);
+
+    ui.tab = Tab::Health;
+    snap_view(&mut renderer, &mut ui, "health_dark.png", false);
+
+    ui.tab = Tab::Workspaces;
+    snap_view(&mut renderer, &mut ui, "work_dark.png", false);
+
+    ui.sub = SubView::Search;
+    snap_view(&mut renderer, &mut ui, "search_dark.png", false);
+
+    ui.sub = SubView::Settings;
+    snap_view(&mut renderer, &mut ui, "settings_dark.png", false);
+
+    // Emerald Wallpaper Adaptation
+    ui.wallpaper_rgb = [52, 211, 153];
+    ui.sub = SubView::None;
+    ui.tab = Tab::Home;
+    snap_view(&mut renderer, &mut ui, "home_emerald.png", false);
+
+    // Light Glass Theme (Pastel Wallpaper)
+    ui.wallpaper_rgb = [139, 124, 246];
+    ui.prefs.theme = SurfaceTheme::Light;
+    ui.sub = SubView::None;
+    ui.tab = Tab::Home;
+    snap_view(&mut renderer, &mut ui, "home_light.png", true);
+
+    ui.sub = SubView::Quick;
+    snap_view(&mut renderer, &mut ui, "quick_light.png", true);
+
+    unsafe {
+        let _ = DestroyWindow(hwnd);
     }
 }

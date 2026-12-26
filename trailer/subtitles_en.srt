@@ -1,23 +1,47 @@
 1
-00:00:00,400 --> 00:00:03,400
-Most desktop utilities embed an entire browser.
+00:00:02,100 --> 00:00:05,500
+Lives quietly at the top of Windows 11. Wakes on hover.
 
 2
-00:00:04,000 --> 00:00:08,600
-Eight background processes. Over 600 MB of RAM.
+00:00:06,000 --> 00:00:08,900
+Media with live spectrum, focus timer, stash & inbox.
 
 3
-00:00:11,600 --> 00:00:13,800
-Meet Kuro. Compiled straight to Direct2D.
+00:00:09,300 --> 00:00:11,400
+Verification codes surface automatically — 1-click copy.
 
 4
-00:00:21,200 --> 00:00:24,100
-Wakes on hover. Pulses with your audio.
+00:00:11,800 --> 00:00:16,500
+Instant kernel brightness, volume, Wi-Fi & quick actions.
 
 5
-00:00:24,600 --> 00:00:27,700
-Real-time Wi-Fi, privacy, and download pulses.
+00:00:17,400 --> 00:00:20,100
+Screenshots fly straight into the island. Hover to inspect.
 
 6
-00:00:28,100 --> 00:00:31,600
-Storage Radar, privacy audit, and 1-click layouts.
+00:00:20,500 --> 00:00:24,000
+Master-detail history for images, colours, links & files.
+
+7
+00:00:24,300 --> 00:00:26,400
+PC to Phone QR transfer over local Wi-Fi. Zero cloud.
+
+8
+00:00:26,700 --> 00:00:28,600
+Live local quota rings & spend for Claude, Codex & more.
+
+9
+00:00:28,900 --> 00:00:30,800
+CPU, RAM & storage gauges, heavy app killer & privacy audit.
+
+10
+00:00:31,100 --> 00:00:33,100
+1-click window snaps, saved layouts & local dev servers.
+
+11
+00:00:33,300 --> 00:00:34,700
+Instant app & file search with inline calculator.
+
+12
+00:00:34,900 --> 00:00:38,400
+Harmonic glass palette adapts automatically to your wallpaper.

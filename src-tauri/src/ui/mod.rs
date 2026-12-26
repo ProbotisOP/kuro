@@ -2,13 +2,17 @@ pub mod backdrop;
 pub mod d2d;
 pub mod glyphs;
 pub mod liquid_glass;
+pub mod motion;
+pub mod palette;
 pub mod render;
 
-use crate::lan_drop::LanDropSnapshot;
-use crate::updater::UpdateState;
+pub use motion::{Animated, ClickRipple, Motion, MotionSpeed, MotionStyle};
+pub use palette::{sample_wallpaper_accent, Palette, DEFAULT_ACCENT_RGB};
+
 use crate::ai_usage::AiUsageSnapshot;
 use crate::audio::{AppAudioSession, AudioDevice, MicState, VolumeState};
 use crate::clipboard::{ClipCaptureEvent, ClipItem};
+use crate::lan_drop::LanDropSnapshot;
 use crate::media::MediaSnapshot;
 use crate::notifications::{NotificationItem, NotificationsSnapshot};
 use crate::pulse::{AmbientMood, PulseAction, PulseAlert};
@@ -17,19 +21,26 @@ use crate::system::{
     BatteryInfo, BluetoothBattery, CaffeineState, DevServer, HealthReport, PrivacyStatus,
     SearchHit, SystemVitals, WifiInfo,
 };
+use crate::updater::UpdateState;
 use crate::workspaces::WorkspacePreset;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
-pub const CANVAS_W: f32 = 720.0;
-pub const CANVAS_H: f32 = 420.0;
+pub const CANVAS_W: f32 = 840.0;
+pub const CANVAS_H: f32 = 580.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SurfaceTheme {
     Obsidian,
     Glass,
     Light,
+}
+
+impl SurfaceTheme {
+    pub fn is_glass(self) -> bool {
+        matches!(self, Self::Glass | Self::Light)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,11 +68,67 @@ pub enum ShellMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     Home,
+    Clipboard,
     Drop,
     Limits,
     Health,
-    Clipboard,
     Workspaces,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 6] = [
+        Tab::Home,
+        Tab::Clipboard,
+        Tab::Drop,
+        Tab::Limits,
+        Tab::Health,
+        Tab::Workspaces,
+    ];
+
+    pub fn index(self) -> usize {
+        Self::ALL.iter().position(|&t| t == self).unwrap_or(0)
+    }
+
+    pub fn step(self, delta: isize) -> Tab {
+        let len = Self::ALL.len() as isize;
+        let idx = ((self.index() as isize + delta) % len + len) % len;
+        Self::ALL[idx as usize]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeSegment {
+    Stash,
+    Inbox,
+    Drop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClipFilter {
+    All,
+    Pictures,
+    Texts,
+    Files,
+}
+
+impl ClipFilter {
+    pub fn next(self) -> Self {
+        match self {
+            Self::All => Self::Pictures,
+            Self::Pictures => Self::Texts,
+            Self::Texts => Self::Files,
+            Self::Files => Self::All,
+        }
+    }
+
+    pub fn matches(self, kind: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Pictures => kind == "image",
+            Self::Texts => !matches!(kind, "image" | "file"),
+            Self::Files => kind == "file",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,6 +141,7 @@ pub enum HealthMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SubView {
     None,
+    Quick,
     Search,
     Volume,
     Wifi,
@@ -93,6 +161,10 @@ fn default_true() -> bool {
     true
 }
 
+fn default_glass_tint() -> f32 {
+    0.58
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserPrefs {
     pub theme: SurfaceTheme,
@@ -108,24 +180,36 @@ pub struct UserPrefs {
     pub hide_while_playing: bool,
     #[serde(default)]
     pub position: BarPosition,
+    #[serde(default = "default_glass_tint")]
+    pub glass_tint: f32,
+    #[serde(default)]
+    pub manual_accent: Option<[u8; 3]>,
+    #[serde(default)]
+    pub motion_style: MotionStyle,
+    #[serde(default)]
+    pub motion_speed: MotionSpeed,
     pub saved_commands: Vec<(String, String)>,
 }
 
 impl Default for UserPrefs {
     fn default() -> Self {
         Self {
-            theme: SurfaceTheme::Obsidian,
-            idle_style: IdleStyle::Notch,
+            theme: SurfaceTheme::Glass,
+            idle_style: IdleStyle::Island,
             auto_hide_fullscreen: true,
             hover_to_peek: true,
             auto_retract_10s: true,
             live_pulses: true,
             hide_while_playing: false,
             position: BarPosition::Center,
+            glass_tint: 0.58,
+            manual_accent: None,
+            motion_style: MotionStyle::Springy,
+            motion_speed: MotionSpeed::Normal,
             saved_commands: vec![
                 ("Flush DNS".into(), "ipconfig /flushdns".into()),
                 ("Git Status".into(), "git status -sb".into()),
-                ("Open Terminal".into(), "wt.exe".into()),
+                ("Terminal".into(), "wt.exe".into()),
             ],
         }
     }
@@ -173,148 +257,7 @@ impl Rgba {
     }
 }
 
-#[derive(Debug, Clone, Copy)]
-pub struct Palette {
-    pub bg: Rgba,
-    pub bg_card: Rgba,
-    pub bg_card_hover: Rgba,
-    pub bg_chip: Rgba,
-    pub border: Rgba,
-    pub rim_top: Rgba,
-    pub ink: Rgba,
-    pub ink_muted: Rgba,
-    pub ink_dim: Rgba,
-    pub accent: Rgba,
-    pub green: Rgba,
-    pub amber: Rgba,
-    pub red: Rgba,
-    pub blue: Rgba,
-    pub purple: Rgba,
-    pub is_light: bool,
-    pub is_glass: bool,
-}
-
-impl Palette {
-    pub fn for_theme(theme: SurfaceTheme, media_rgb: [u8; 3]) -> Self {
-        let accent = if media_rgb[0] as u16 + media_rgb[1] as u16 + media_rgb[2] as u16 > 60 {
-            Rgba::from_rgb(
-                media_rgb[0].max(70),
-                media_rgb[1].max(70),
-                media_rgb[2].max(70),
-                1.0,
-            )
-        } else {
-            Rgba::from_rgb(56, 189, 248, 1.0)
-        };
-        match theme {
-            SurfaceTheme::Obsidian => Self {
-                // Pure neutral Smoked Obsidian glass (adapted from ChalzDock aesthetic)
-                bg: Rgba::new(0.055, 0.058, 0.064, 0.94),
-                bg_card: Rgba::new(0.095, 0.100, 0.115, 0.86),
-                bg_card_hover: Rgba::new(0.145, 0.152, 0.172, 0.94),
-                bg_chip: Rgba::new(0.16, 0.17, 0.20, 0.84),
-                border: Rgba::new(1.0, 1.0, 1.0, 0.14),
-                rim_top: Rgba::new(1.0, 1.0, 1.0, 0.28),
-                ink: Rgba::from_rgb(246, 248, 252, 1.0),
-                ink_muted: Rgba::from_rgb(168, 174, 188, 1.0),
-                ink_dim: Rgba::from_rgb(118, 124, 138, 1.0),
-                accent,
-                green: Rgba::from_rgb(52, 211, 153, 1.0),
-                amber: Rgba::from_rgb(251, 191, 36, 1.0),
-                red: Rgba::from_rgb(248, 113, 113, 1.0),
-                blue: Rgba::from_rgb(96, 165, 250, 1.0),
-                purple: Rgba::from_rgb(167, 139, 250, 1.0),
-                is_light: false,
-                is_glass: false,
-            },
-            SurfaceTheme::Glass => Self {
-                // Optical Liquid Glass (HLSL Snell refraction + frosted inner bento cards)
-                bg: Rgba::new(0.06, 0.085, 0.135, 0.44),
-                bg_card: Rgba::new(0.05, 0.07, 0.11, 0.34),
-                bg_card_hover: Rgba::new(1.0, 1.0, 1.0, 0.15),
-                bg_chip: Rgba::new(1.0, 1.0, 1.0, 0.14),
-                border: Rgba::new(1.0, 1.0, 1.0, 0.30),
-                rim_top: Rgba::new(1.0, 1.0, 1.0, 0.62),
-                ink: Rgba::from_rgb(252, 253, 255, 1.0),
-                ink_muted: Rgba::from_rgb(212, 222, 238, 0.96),
-                ink_dim: Rgba::from_rgb(166, 180, 202, 0.88),
-                accent,
-                green: Rgba::from_rgb(52, 211, 153, 1.0),
-                amber: Rgba::from_rgb(251, 191, 36, 1.0),
-                red: Rgba::from_rgb(251, 113, 133, 1.0),
-                blue: Rgba::from_rgb(108, 180, 255, 1.0),
-                purple: Rgba::from_rgb(192, 160, 255, 1.0),
-                is_light: false,
-                is_glass: true,
-            },
-            SurfaceTheme::Light => Self {
-                bg: Rgba::from_rgb(245, 246, 250, 0.95),
-                bg_card: Rgba::from_rgb(255, 255, 255, 0.96),
-                bg_card_hover: Rgba::from_rgb(236, 239, 246, 0.98),
-                bg_chip: Rgba::from_rgb(228, 232, 241, 0.95),
-                border: Rgba::new(0.06, 0.08, 0.14, 0.12),
-                rim_top: Rgba::new(1.0, 1.0, 1.0, 0.9),
-                ink: Rgba::from_rgb(17, 20, 28, 1.0),
-                ink_muted: Rgba::from_rgb(86, 94, 110, 1.0),
-                ink_dim: Rgba::from_rgb(128, 136, 152, 1.0),
-                accent: Rgba::from_rgb(14, 132, 212, 1.0),
-                green: Rgba::from_rgb(16, 163, 110, 1.0),
-                amber: Rgba::from_rgb(217, 130, 16, 1.0),
-                red: Rgba::from_rgb(220, 53, 69, 1.0),
-                blue: Rgba::from_rgb(37, 99, 235, 1.0),
-                purple: Rgba::from_rgb(124, 58, 237, 1.0),
-                is_light: true,
-                is_glass: false,
-            },
-        }
-    }
-}
-
-/// Critically damped spring (zero bounce overshoot, smooth 120Hz settle)
-#[derive(Debug, Clone, Copy)]
-pub struct Spring {
-    pub value: f32,
-    pub target: f32,
-    pub vel: f32,
-}
-
-impl Spring {
-    pub fn new(initial: f32) -> Self {
-        Self {
-            value: initial,
-            target: initial,
-            vel: 0.0,
-        }
-    }
-
-    pub fn set(&mut self, target: f32) {
-        self.target = target;
-    }
-
-    pub fn snap(&mut self, v: f32) {
-        self.value = v;
-        self.target = v;
-        self.vel = 0.0;
-    }
-
-    pub fn step(&mut self, dt: f32) -> bool {
-        let dt = dt.clamp(0.001, 0.033);
-        let k = 580.0f32;
-        let d = 48.2f32; // >= 2*sqrt(k) -> snappy critically damped 120Hz settle
-        let force = (self.target - self.value) * k - self.vel * d;
-        self.vel += force * dt;
-        self.value += self.vel * dt;
-        if (self.target - self.value).abs() < 0.25 && self.vel.abs() < 1.5 {
-            self.value = self.target;
-            self.vel = 0.0;
-            false
-        } else {
-            true
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RectF {
     pub x: f32,
     pub y: f32,
@@ -329,6 +272,14 @@ impl RectF {
     pub fn contains(&self, px: f32, py: f32) -> bool {
         px >= self.x && px <= self.x + self.w && py >= self.y && py <= self.y + self.h
     }
+    pub fn inset(&self, dx: f32, dy: f32) -> Self {
+        Self {
+            x: self.x + dx,
+            y: self.y + dy,
+            w: (self.w - dx * 2.0).max(0.0),
+            h: (self.h - dy * 2.0).max(0.0),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -336,6 +287,9 @@ pub enum Action {
     ExpandPanel,
     CollapseDormant,
     SelectTab(Tab),
+    SelectHomeSegment(HomeSegment),
+    SelectClipFilter(ClipFilter),
+    SelectClipIndex(usize),
     ToggleSubView(SubView),
     FocusInput(FocusInput),
     MediaCmd(&'static str),
@@ -346,11 +300,13 @@ pub enum Action {
     ToggleLanDrop,
     PickDropFiles,
     ShareClipboardDrop,
+    ShareFileDrop(String),
     RemoveDropItem(String),
     ClearDropItems,
     OpenDropFolder,
     PushTestNotif,
     CopyText(String),
+    CopyImageFile(String),
     OpenExternal(String),
     RevealInExplorer(String),
     ToggleNotifExpand(String),
@@ -358,6 +314,9 @@ pub enum Action {
     SnoozeNotif { id: String, mins: u64 },
     DismissNotif(String),
     ClearNotifs,
+    DismissScreenshot,
+    TakeScreenshot,
+    LockWorkstation,
     RefreshAiUsage,
     SelectHealthMode(HealthMode),
     RefreshHealth,
@@ -366,7 +325,7 @@ pub enum Action {
     EndAppProcess(String),
     ToggleMic,
     SetCaffeine(String),
-    PasteClip { content: String, plain: bool },
+    PasteClip { content: String, kind: String, plain: bool },
     TogglePinClip(i64),
     DeleteClip(i64),
     ClearUnpinnedClips,
@@ -386,6 +345,11 @@ pub enum Action {
     SwitchDisplay(&'static str),
     DisconnectWifi,
     SetTheme(SurfaceTheme),
+    ToggleDarkLight,
+    SetGlassTint(u8),
+    SetAccentOverride(Option<[u8; 3]>),
+    SetMotionStyle(MotionStyle),
+    SetMotionSpeed(MotionSpeed),
     SetIdleStyle(IdleStyle),
     SetPosition(BarPosition),
     ToggleHoverPeek,
@@ -407,20 +371,45 @@ pub struct HitRegion {
     pub rect: RectF,
     pub action: Action,
     pub is_slider: bool,
+    pub slider_track: Option<RectF>,
+    pub clip_rad: f32,
+}
+
+#[derive(Debug, Clone)]
+pub struct ScreenshotPill {
+    pub path: String,
+    pub width: u32,
+    pub height: u32,
+    pub until: Instant,
 }
 
 pub struct UiState {
     pub mode: ShellMode,
     pub tab: Tab,
+    pub home_seg: HomeSegment,
+    pub clip_filter: ClipFilter,
+    pub clip_selected: usize,
+    pub search_selected: usize,
     pub health_mode: HealthMode,
     pub sub: SubView,
     pub focus: FocusInput,
     pub prefs: UserPrefs,
+    pub wallpaper_rgb: [u8; 3],
+    pub user_name: String,
 
-    pub w_spring: Spring,
-    pub h_spring: Spring,
-    pub y_spring: Spring,
-    pub r_spring: Spring,
+    pub w_spring: Animated,
+    pub h_spring: Animated,
+    pub y_spring: Animated,
+    pub r_spring: Animated,
+    pub tab_x_spring: Animated,
+    pub tab_w_spring: Animated,
+    pub tab_spring_init: bool,
+    pub tab_slide_x: f32,
+    pub tab_wipe: f32,
+    pub tab_wipe_dir: f32,
+    pub top_menu_rect: RectF,
+    pub pressed_rect: Option<RectF>,
+    pub ripples: Vec<ClickRipple>,
 
     pub hover_x: f32,
     pub hover_y: f32,
@@ -440,6 +429,8 @@ pub struct UiState {
     pub hud_value: u8,
     pub toast_banner: Option<(NotificationItem, Instant)>,
     pub clip_toast: Option<(ClipCaptureEvent, Instant)>,
+    pub screenshot_pill: Option<ScreenshotPill>,
+    pub screenshot_expanded: bool,
     pub pulse_banner: Option<(PulseAlert, Instant)>,
     pub music_toast: Option<Instant>,
     pub ambient_mood: AmbientMood,
@@ -447,11 +438,9 @@ pub struct UiState {
     pub expanded_notif_id: Option<String>,
     pub feedback_msg: Option<(String, Instant)>,
 
-    // Countdown timer
     pub timer_total_secs: u64,
     pub timer_end: Option<Instant>,
 
-    // Live data snapshots
     pub media: MediaSnapshot,
     pub spectrum: [f32; 8],
     pub volume: VolumeState,
@@ -481,7 +470,6 @@ pub struct UiState {
     pub servers: Vec<DevServer>,
     pub search_hits: Vec<SearchHit>,
 
-    // Interactive text inputs
     pub search_query: String,
     pub search_filter: String,
     pub clip_query: String,
@@ -489,32 +477,61 @@ pub struct UiState {
     pub self_ram_mb: f32,
     pub startup_enabled: bool,
     pub clock_time: String,
+    pub clock_24: String,
     pub clock_date: String,
+    pub greeting_text: String,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SliderKind {
     MasterVolume,
     Brightness,
     MediaSeek,
     AppVolume(u32),
+    GlassTint,
+}
+
+fn resolve_user_name() -> String {
+    let raw = std::env::var("USERNAME").unwrap_or_else(|_| "there".into());
+    let first = raw.split([' ', '.', '_', '-']).next().unwrap_or(&raw);
+    let mut chars = first.chars();
+    match chars.next() {
+        Some(c) => format!("{}{}", c.to_uppercase(), chars.as_str()),
+        None => "there".into(),
+    }
 }
 
 impl UiState {
     pub fn new(prefs: UserPrefs) -> Self {
         let (dw, dh, dy, dr) = Self::dormant_dims_for(prefs.idle_style, false);
-        let (ct, cd) = current_local_clock();
+        let (ct, c24, cd, greet) = current_local_clock_full();
+        let user_name = resolve_user_name();
         Self {
             mode: ShellMode::Dormant,
             tab: Tab::Home,
+            home_seg: HomeSegment::Stash,
+            clip_filter: ClipFilter::All,
+            clip_selected: 0,
+            search_selected: 0,
             health_mode: HealthMode::Vitals,
             sub: SubView::None,
             focus: FocusInput::None,
             prefs,
-            w_spring: Spring::new(dw),
-            h_spring: Spring::new(dh),
-            y_spring: Spring::new(dy),
-            r_spring: Spring::new(dr),
+            wallpaper_rgb: DEFAULT_ACCENT_RGB,
+            user_name,
+            w_spring: Animated::new(dw),
+            h_spring: Animated::new(dh),
+            y_spring: Animated::new(dy),
+            r_spring: Animated::new(dr),
+            tab_x_spring: Animated::new(0.0),
+            tab_w_spring: Animated::new(96.0),
+            tab_spring_init: false,
+            tab_slide_x: 0.0,
+            tab_wipe: 0.0,
+            tab_wipe_dir: 1.0,
+            top_menu_rect: RectF::new(0.0, 0.0, 0.0, 0.0),
+            pressed_rect: None,
+            ripples: Vec::with_capacity(8),
             hover_x: -100.0,
             hover_y: -100.0,
             cursor_inside: false,
@@ -524,7 +541,7 @@ impl UiState {
             retracted: false,
             tuck_anim_start: None,
             scroll_y: 0.0,
-            hit_regions: Vec::with_capacity(64),
+            hit_regions: Vec::with_capacity(80),
             active_slider: None,
             fullscreen_hidden: false,
             hud_until: None,
@@ -532,6 +549,8 @@ impl UiState {
             hud_value: 50,
             toast_banner: None,
             clip_toast: None,
+            screenshot_pill: None,
+            screenshot_expanded: false,
             pulse_banner: None,
             music_toast: None,
             ambient_mood: AmbientMood::Calm,
@@ -542,36 +561,17 @@ impl UiState {
             timer_end: None,
             media: MediaSnapshot::default(),
             spectrum: [0.0; 8],
-            volume: VolumeState {
-                level: 50,
-                muted: false,
-            },
+            volume: VolumeState { level: 50, muted: false },
             mic: MicState { muted: false },
             brightness: 70,
-            battery: BatteryInfo {
-                percent: 100,
-                charging: true,
-                has_battery: false,
-            },
-            wifi: WifiInfo {
-                connected: false,
-                ssid: String::new(),
-                signal_pct: 0,
-            },
+            battery: BatteryInfo { percent: 100, charging: true, has_battery: false },
+            wifi: WifiInfo { connected: false, ssid: String::new(), signal_pct: 0 },
             bt_batteries: Vec::new(),
             outputs: Vec::new(),
             inputs: Vec::new(),
             app_sessions: Vec::new(),
-            privacy: PrivacyStatus {
-                mic_active: false,
-                mic_app: None,
-                cam_active: false,
-                cam_app: None,
-            },
-            caffeine: CaffeineState {
-                mode: "off".into(),
-                remaining_secs: None,
-            },
+            privacy: PrivacyStatus { mic_active: false, mic_app: None, cam_active: false, cam_app: None },
+            caffeine: CaffeineState { mode: "off".into(), remaining_secs: None },
             vitals: SystemVitals {
                 cpu_pct: 0.0,
                 mem_used_gb: 0.0,
@@ -605,8 +605,53 @@ impl UiState {
             self_ram_mb: 18.0,
             startup_enabled: false,
             clock_time: ct,
+            clock_24: c24,
             clock_date: cd,
+            greeting_text: greet,
         }
+    }
+
+    pub fn motion(&self) -> Motion {
+        Motion {
+            style: self.prefs.motion_style,
+            speed: self.prefs.motion_speed,
+        }
+    }
+
+    pub fn palette(&self) -> Palette {
+        Palette::build(self.prefs.theme, self.wallpaper_rgb, self.prefs.manual_accent)
+    }
+
+    pub fn spawn_ripple(&mut self, rect: RectF, clip_rad: f32, x: f32, y: f32, is_light: bool) {
+        let dx = (x - rect.x).max(rect.x + rect.w - x);
+        let dy = (y - rect.y).max(rect.y + rect.h - y);
+        let max_r = (dx * dx + dy * dy).sqrt().max(24.0) * 1.15;
+        let color = if is_light {
+            Rgba::new(0.0, 0.0, 0.0, 0.14)
+        } else {
+            Rgba::new(1.0, 1.0, 1.0, 0.24)
+        };
+        self.ripples.push(ClickRipple {
+            clip: rect,
+            clip_rad,
+            cx: x,
+            cy: y,
+            max_r,
+            start: Instant::now(),
+            dur: self.motion().bloom(),
+            color,
+        });
+        if self.ripples.len() > 8 {
+            self.ripples.remove(0);
+        }
+    }
+
+    pub fn filtered_clips(&self) -> Vec<ClipItem> {
+        self.clips
+            .iter()
+            .filter(|c| self.clip_filter.matches(&c.kind))
+            .cloned()
+            .collect()
     }
 
     pub fn has_live_activity(&self) -> bool {
@@ -616,6 +661,7 @@ impl UiState {
             || self.lan_drop.running
             || self.toast_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
             || self.clip_toast.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
+            || self.screenshot_pill.as_ref().map(|s| s.until > now).unwrap_or(false)
             || self.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false)
             || self.music_toast.map(|t| t > now).unwrap_or(false)
             || self.hud_until.map(|t| t > now).unwrap_or(false)
@@ -627,30 +673,33 @@ impl UiState {
         match style {
             IdleStyle::SlimBar => {
                 if active {
-                    (152.0, 7.0, 0.0, 3.5)
+                    (156.0, 7.0, 0.0, 3.5)
                 } else {
                     (124.0, 6.0, 0.0, 3.0)
                 }
             }
             IdleStyle::Notch => {
                 if active {
-                    (304.0, 32.0, 0.0, 15.0)
+                    (328.0, 38.0, 0.0, 19.0)
                 } else {
-                    (164.0, 26.0, 0.0, 13.0)
+                    (188.0, 32.0, 0.0, 16.0)
                 }
             }
             IdleStyle::Island => {
                 if active {
-                    (304.0, 32.0, 6.0, 16.0)
+                    (328.0, 38.0, 8.0, 19.0)
                 } else {
-                    (164.0, 26.0, 6.0, 13.0)
+                    (188.0, 32.0, 8.0, 16.0)
                 }
             }
         }
     }
 
     pub fn is_tucked(&self) -> bool {
+        let now = Instant::now();
+        let has_shot = self.screenshot_pill.as_ref().map(|s| s.until > now).unwrap_or(false);
         self.mode == ShellMode::Dormant
+            && !has_shot
             && (!self.media.is_playing || self.prefs.hide_while_playing)
             && (self.prefs.idle_style == IdleStyle::SlimBar
                 || (self.prefs.auto_retract_10s && self.retracted))
@@ -662,83 +711,120 @@ impl UiState {
         self.tuck_anim_start = None;
     }
 
+    /// Bespoke per-view Smooth proportions: each panel morphs cleanly into its own natural silhouette!
     pub fn target_dims(&self) -> (f32, f32, f32, f32) {
         let now = Instant::now();
-        let has_toast = self
-            .toast_banner
-            .as_ref()
-            .map(|(_, t)| *t > now)
-            .unwrap_or(false);
-        let has_clip = self
-            .clip_toast
-            .as_ref()
-            .map(|(_, t)| *t > now)
-            .unwrap_or(false);
-        let has_pulse = self
-            .pulse_banner
-            .as_ref()
-            .map(|(_, t)| *t > now)
-            .unwrap_or(false);
+        let has_toast = self.toast_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
+        let has_clip = self.clip_toast.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
+        let has_shot = self.screenshot_pill.as_ref().map(|s| s.until > now).unwrap_or(false);
+        let has_pulse = self.pulse_banner.as_ref().map(|(_, t)| *t > now).unwrap_or(false);
         let has_music_toast = self.music_toast.map(|t| t > now).unwrap_or(false);
         let has_hud = self.hud_until.map(|t| t > now).unwrap_or(false);
+        let island_y: f32 = if self.prefs.idle_style == IdleStyle::Island { 8.0 } else { 0.0 };
+
         match self.mode {
             ShellMode::Dormant => {
+                if has_shot {
+                    if self.screenshot_expanded {
+                        return (372.0, 268.0, 10.0, 22.0);
+                    }
+                    return (272.0, 50.0, island_y.max(6.0), 25.0);
+                }
                 if has_toast {
-                    let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
-                    return (376.0, 50.0, y, 16.0);
+                    return (392.0, 54.0, island_y, 20.0);
                 }
                 if has_pulse {
-                    let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
-                    return (372.0, 46.0, y, 16.0);
+                    return (384.0, 50.0, island_y, 20.0);
                 }
                 if has_music_toast {
-                    let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
-                    return (356.0, 46.0, y, 16.0);
+                    return (360.0, 48.0, island_y, 20.0);
                 }
                 if has_clip {
-                    let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
-                    return (312.0, 38.0, y, 16.0);
+                    return (320.0, 42.0, island_y, 20.0);
                 }
                 if has_hud {
-                    let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
-                    return (252.0, 32.0, y, 15.0);
+                    return (276.0, 38.0, island_y.max(6.0), 19.0);
                 }
-                // Keep compact Now Playing Dynamic Island visible while playing unless user enabled hide_while_playing
                 if self.media.is_playing && !self.prefs.hide_while_playing {
-                    let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
-                    return (304.0, 32.0, y, 15.0);
+                    return (312.0, 34.0, island_y, 17.0);
                 }
                 if self.prefs.auto_retract_10s && self.retracted {
                     return Self::dormant_dims_for(IdleStyle::SlimBar, self.has_live_activity());
                 }
                 Self::dormant_dims_for(self.prefs.idle_style, self.has_live_activity())
             }
-            ShellMode::Peek => {
-                let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
-                (396.0, 94.0, y, 22.0)
-            }
-            ShellMode::Panel => {
-                let y = if self.prefs.idle_style == IdleStyle::Island { 6.0 } else { 0.0 };
-                (636.0, 368.0, y, 24.0)
-            }
+            ShellMode::Peek => (432.0, 112.0, 10.0, 26.0),
+            ShellMode::Panel => match self.sub {
+                SubView::Quick => (436.0, 506.0, 14.0, 26.0),
+                SubView::Search => (640.0, 424.0, 14.0, 24.0),
+                SubView::Volume => (560.0, 468.0, 14.0, 26.0),
+                SubView::Wifi => (440.0, 286.0, 14.0, 26.0),
+                SubView::Bluetooth => (460.0, 340.0, 14.0, 26.0),
+                SubView::Settings => (692.0, 446.0, 14.0, 26.0),
+                SubView::None => match self.tab {
+                    Tab::Home => (668.0, 528.0, 14.0, 26.0),
+                    Tab::Clipboard => (784.0, 486.0, 14.0, 26.0),
+                    Tab::Drop => (684.0, 464.0, 14.0, 26.0),
+                    Tab::Limits => (676.0, 444.0, 14.0, 26.0),
+                    Tab::Health => (720.0, 478.0, 14.0, 26.0),
+                    Tab::Workspaces => (716.0, 462.0, 14.0, 26.0),
+                },
+            },
         }
     }
 
-    pub fn update_spring_targets(&mut self) {
+    pub fn update_spring_targets(&mut self, now: Instant) {
         let (w, h, y, r) = self.target_dims();
-        self.w_spring.set(w);
-        self.h_spring.set(h);
-        self.y_spring.set(y);
-        self.r_spring.set(r);
+        let growing = w >= self.w_spring.value - 2.0 && h >= self.h_spring.value - 2.0;
+        let m = self.motion();
+        let spec = if growing { m.panel() } else { m.retreat() };
+        self.w_spring.go(now, w, spec);
+        self.h_spring.go(now, h, spec);
+        self.y_spring.go(now, y, spec);
+        self.r_spring.go(now, r, spec);
     }
 
     pub fn step_springs(&mut self, dt: f32) -> bool {
-        self.update_spring_targets();
-        let a = self.w_spring.step(dt);
-        let b = self.h_spring.step(dt);
-        let c = self.y_spring.step(dt);
-        let d = self.r_spring.step(dt);
-        a || b || c || d
+        let now = Instant::now();
+        self.update_spring_targets(now);
+        let a = self.w_spring.tick(now);
+        let b = self.h_spring.tick(now);
+        let c = self.y_spring.tick(now);
+        let d = self.r_spring.tick(now);
+        let e = if self.tab_spring_init {
+            self.tab_x_spring.tick(now)
+        } else {
+            false
+        };
+        let f = if self.tab_spring_init {
+            self.tab_w_spring.tick(now)
+        } else {
+            false
+        };
+        self.ripples.retain(|rp| rp.progress(now).is_some());
+        let has_ripples = !self.ripples.is_empty();
+        let h = if self.tab_slide_x.abs() > 0.25 {
+            self.tab_slide_x *= (-dt * 20.0).exp();
+            true
+        } else {
+            self.tab_slide_x = 0.0;
+            false
+        };
+        let i = if self.tab_wipe > 0.005 {
+            self.tab_wipe = (self.tab_wipe - dt * 4.8).max(0.0);
+            true
+        } else {
+            self.tab_wipe = 0.0;
+            false
+        };
+        a || b || c || d || e || f || has_ripples || h || i
+    }
+
+    pub fn trigger_tab_transition(&mut self, dir: f32) {
+        let d = if dir < 0.0 { -1.0 } else { 1.0 };
+        self.tab_wipe_dir = d;
+        self.tab_slide_x = d * 24.0;
+        self.tab_wipe = 1.0;
     }
 
     pub fn pill_rect(&self) -> RectF {
@@ -765,6 +851,11 @@ impl UiState {
 }
 
 pub fn current_local_clock() -> (String, String) {
+    let (ct, _, cd, _) = current_local_clock_full();
+    (ct, cd)
+}
+
+pub fn current_local_clock_full() -> (String, String, String, String) {
     unsafe {
         let st = windows::Win32::System::SystemInformation::GetLocalTime();
         let h24 = st.wHour;
@@ -774,40 +865,66 @@ pub fn current_local_clock() -> (String, String) {
             v => v,
         };
         let dow = match st.wDayOfWeek {
-            0 => "Sun",
-            1 => "Mon",
-            2 => "Tue",
-            3 => "Wed",
-            4 => "Thu",
-            5 => "Fri",
-            _ => "Sat",
+            0 => "Sunday",
+            1 => "Monday",
+            2 => "Tuesday",
+            3 => "Wednesday",
+            4 => "Thursday",
+            5 => "Friday",
+            _ => "Saturday",
         };
         let mon = match st.wMonth {
-            1 => "Jan",
-            2 => "Feb",
-            3 => "Mar",
-            4 => "Apr",
+            1 => "January",
+            2 => "February",
+            3 => "March",
+            4 => "April",
             5 => "May",
-            6 => "Jun",
-            7 => "Jul",
-            8 => "Aug",
-            9 => "Sep",
-            10 => "Oct",
-            11 => "Nov",
-            _ => "Dec",
+            6 => "June",
+            7 => "July",
+            8 => "August",
+            9 => "September",
+            10 => "October",
+            11 => "November",
+            _ => "December",
+        };
+        let greet = match h24 {
+            5..=11 => "Good morning",
+            12..=17 => "Good afternoon",
+            _ => "Good evening",
         };
         (
             format!("{:02}:{:02} {}", h12, st.wMinute, ampm),
-            format!("{}, {} {}", dow, st.wDay, mon),
+            format!("{:02}:{:02}", h24, st.wMinute),
+            format!("{}, {} {}", dow, mon, st.wDay),
+            greet.to_string(),
         )
+    }
+}
+
+pub fn relative_age(created_at: i64) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(created_at);
+    let diff = (now - created_at).max(0);
+    if diff < 60 {
+        "now".into()
+    } else if diff < 3600 {
+        format!("{} min", diff / 60)
+    } else if diff < 86400 {
+        format!("{}h", diff / 3600)
+    } else {
+        format!("{}d", diff / 86400)
     }
 }
 
 pub fn extract_otp(text: &str) -> Option<String> {
     let low = text.to_lowercase();
-    let looks_like_otp = ["code", "otp", "pin", "verify", "verification", "passcode", "login", "2fa", "auth"]
-        .iter()
-        .any(|k| low.contains(k));
+    let looks_like_otp = [
+        "code", "otp", "pin", "verify", "verification", "passcode", "login", "2fa", "auth",
+    ]
+    .iter()
+    .any(|k| low.contains(k));
     if !looks_like_otp {
         return None;
     }
@@ -822,7 +939,9 @@ pub fn extract_otp(text: &str) -> Option<String> {
 
 pub fn extract_url(text: &str) -> Option<String> {
     for tok in text.split_whitespace() {
-        let cleaned = tok.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '.' | ',' | '"' | '\''));
+        let cleaned = tok.trim_matches(|c: char| {
+            matches!(c, '(' | ')' | '[' | ']' | '<' | '>' | '.' | ',' | '"' | '\'')
+        });
         if cleaned.starts_with("https://") || cleaned.starts_with("http://") {
             return Some(cleaned.to_string());
         }
@@ -882,7 +1001,8 @@ pub fn clip_smart_transform(kind: &str, content: &str) -> Option<(&'static str, 
                     .split('&')
                     .filter(|kv| {
                         let k = kv.split('=').next().unwrap_or("").to_lowercase();
-                        !k.starts_with("utm_") && !matches!(k.as_str(), "fbclid" | "gclid" | "si" | "ref" | "mc_cid")
+                        !k.starts_with("utm_")
+                            && !matches!(k.as_str(), "fbclid" | "gclid" | "si" | "ref" | "mc_cid")
                     })
                     .collect();
                 let cleaned = if kept.is_empty() {
@@ -900,13 +1020,15 @@ pub fn clip_smart_transform(kind: &str, content: &str) -> Option<(&'static str, 
     }
 }
 
-/// Safe mini arithmetic evaluator for inline Search calculator (e.g. `= 42*1.15` or `1200 / 8`)
 pub fn eval_quick_calc(input: &str) -> Option<String> {
     let s = input.trim().strip_prefix('=').unwrap_or(input.trim()).trim();
     if s.is_empty() || !s.chars().any(|c| matches!(c, '+' | '-' | '*' | '/')) {
         return None;
     }
-    if !s.chars().all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '*' | '/' | '.' | '(' | ')' | ' ')) {
+    if !s
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | '*' | '/' | '.' | '(' | ')' | ' '))
+    {
         return None;
     }
     let tokens = tokenize_expr(s)?;
@@ -918,7 +1040,12 @@ pub fn eval_quick_calc(input: &str) -> Option<String> {
     if (val - val.round()).abs() < 1e-9 {
         Some(format!("{}", val.round() as i64))
     } else {
-        Some(format!("{:.4}", val).trim_end_matches('0').trim_end_matches('.').to_string())
+        Some(
+            format!("{:.4}", val)
+                .trim_end_matches('0')
+                .trim_end_matches('.')
+                .to_string(),
+        )
     }
 }
 

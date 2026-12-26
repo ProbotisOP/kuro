@@ -19,6 +19,9 @@ pub enum HookEvent {
     VolumeDown,
     VolumeMute,
     ToggleDock,
+    OpenClipboard,
+    OpenQuick,
+    OpenSearch,
     CursorMove {
         x: i32,
         y: i32,
@@ -58,9 +61,26 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
                 }
                 let ctrl = (GetAsyncKeyState(VK_CONTROL.0 as i32) as u16 & 0x8000) != 0;
                 let alt = (GetAsyncKeyState(VK_MENU.0 as i32) as u16 & 0x8000) != 0;
-                if ctrl && alt && vk == 0x20 {
-                    let _ = tx.try_send(HookEvent::ToggleDock);
-                    return LRESULT(1);
+                if ctrl && alt {
+                    if vk == 0x20 {
+                        let _ = tx.try_send(HookEvent::ToggleDock);
+                        return LRESULT(1);
+                    }
+                    if vk == 0x56 {
+                        // Ctrl+Alt+V -> Master-Detail Clipboard
+                        let _ = tx.try_send(HookEvent::OpenClipboard);
+                        return LRESULT(1);
+                    }
+                    if vk == 0x41 {
+                        // Ctrl+Alt+A -> Smooth Quick Settings
+                        let _ = tx.try_send(HookEvent::OpenQuick);
+                        return LRESULT(1);
+                    }
+                    if vk == 0x53 {
+                        // Ctrl+Alt+S -> Spotlight Search
+                        let _ = tx.try_send(HookEvent::OpenSearch);
+                        return LRESULT(1);
+                    }
                 }
             }
         }

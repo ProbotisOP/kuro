@@ -1,116 +1,114 @@
 <div align="center">
-  <img src="docs/assets/kuro-icon.png" alt="Kuro App Icon" width="96" height="96" />
 
-  <h1>Kuro</h1>
-  <p><strong>A 2 MB pure-Rust Dynamic Notch &amp; Living Command Deck for Windows 11.</strong><br/>Direct2D 1.1 + DirectComposition + DirectWrite. Zero WebView2. Zero Electron. ~44 MB RAM.</p>
+<img src="docs/assets/kuro-icon.png" width="76" alt="Kuro" />
 
-  <p>
-    <a href="https://probotisop.github.io/kuro/#demo"><img src="https://img.shields.io/badge/Watch_Demo-42s_1080p-16a34a?style=flat-square" alt="Product Demo" /></a>
-    <a href="https://probotisop.github.io/kuro/"><img src="https://img.shields.io/badge/Website-probotisop.github.io%2Fkuro-0b0c10?style=flat-square" alt="Website" /></a>
-    <a href="https://github.com/ProbotisOP/kuro/releases/latest"><img src="https://img.shields.io/badge/Download-Kuro.exe_(2.2_MB)-2563eb?style=flat-square" alt="Download" /></a>
-    <img src="https://img.shields.io/badge/Engine-Pure_Rust_%2B_Direct2D-f97316?style=flat-square" alt="Pure Rust" />
-    <img src="https://img.shields.io/badge/WebView2-0_Processes-34d399?style=flat-square" alt="Zero WebView2" />
-    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-6c7280?style=flat-square" alt="GPL-3.0 License" /></a>
-  </p>
+# Kuro
 
-  <br/>
+**A 3.5 MB native Rust, Direct2D, and Direct3D 11 Liquid Glass command island for Windows 11.**
 
-  <a href="https://probotisop.github.io/kuro/#demo">
-    <img src="docs/assets/kuro-demo-poster.jpg" alt="Watch Kuro: Dynamic Island for Windows Demo (42s)" width="100%" />
-  </a>
-  <p>
-    <strong>▶ <a href="https://probotisop.github.io/kuro/assets/kuro-demo.mp4">Watch the 42s Windows 11 Demo (1080p)</a></strong> ·
-    <a href="https://probotisop.github.io/kuro/#demo">Watch on Live Website →</a>
-  </p>
+Zero WebView2 processes. Wallpaper-adaptive harmonic glass. Kernel-level brightness. Master-detail clipboard.
+
+[![Windows 11](https://img.shields.io/badge/Windows_11-x64-0a84ff?style=flat-square)](https://github.com/ProbotisOP/kuro/releases/latest)
+[![Binary](https://img.shields.io/badge/Single_Binary-3.5_MB-111827?style=flat-square)](https://github.com/ProbotisOP/kuro/releases/latest)
+[![WebView2](https://img.shields.io/badge/WebView2-0_processes-10b981?style=flat-square)](#architecture)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-f59e0b?style=flat-square)](LICENSE)
+
+[**Website & Interactive Tour**](https://probotisop.github.io/kuro/) &nbsp;&middot;&nbsp; [**Watch 42s Demo Film**](https://probotisop.github.io/kuro/#demo) &nbsp;&middot;&nbsp; [**Download Latest Release**](https://github.com/ProbotisOP/kuro/releases/latest)
+
+<br />
+
+<a href="https://probotisop.github.io/kuro/#demo">
+  <img src="docs/assets/readme-hero.jpg" alt="Kuro Liquid Glass Home Hub and Quick Settings on Windows 11" width="100%" />
+</a>
+
 </div>
 
 ---
 
-## Why Kuro?
+## Watch the 42-Second Showcase
 
-Most desktop notches embed Chromium or WebView2 and burn 300–600 MB of RAM just to show a clock. **Kuro is compiled straight to native Win32 + Direct2D 1.1 + DirectComposition in pure Rust** — one standalone `2 MB` binary that wakes on hover, tucks into a `5 px` hairline when idle, and uses OS-level `SetWindowRgn` click-through so it never blocks your browser tabs.
-
-| Metric | Electron / Chromium | Tauri + WebView2 | **Kuro (Pure Rust + Direct2D)** |
-| :--- | :--- | :--- | :--- |
-| **Standalone Binary** | 85 – 140 MB | 8 – 15 MB + Edge Runtime | **`~2.0 MB` single `.exe`** |
-| **Idle Memory Footprint** | 280 – 550 MB | 180 – 600 MB (6–9 procs) | **`~44 MB` (1 process)** |
-| **Browser Processes** | 6+ Chromium | 5–8 `msedgewebview2.exe` | **`0`** |
-| **Click-Through** | HTML hit-test | WebView region hack | **Native Win32 `SetWindowRgn`** |
-| **Rendering Pipeline** | DOM / CSS / JS | DOM / CSS / JS | **Hardware Direct2D 1.1 + DirectComposition** |
+<div align="center">
+  <a href="https://probotisop.github.io/kuro/#demo">
+    <img src="docs/assets/kuro-demo-poster.jpg" alt="Play Kuro 42-second showcase demo film" width="88%" />
+  </a>
+  <br />
+  <sub>Click to watch the 1080p showcase film with soundtrack at <a href="https://probotisop.github.io/kuro/#demo">probotisop.github.io/kuro/#demo</a></sub>
+</div>
 
 ---
 
-## Features
+## Quick Install (Windows 11)
 
-### Living Dynamic Notch & Zero-Interference Shell
-- **Zoom-Style Hover Activation & 10s Auto-Tuck** — Hover (`130 ms` dwell) to peek; after 10 seconds of inactivity, Kuro smoothly tucks into a `5 px` hairline with a rising shimmer so your Chrome tabs stay unobstructed.
-- **3 Materials, 3 Shapes, 3 Positions** — Switch instantly between **Obsidian**, **Liquid Glass**, and **Light**; **Slim Bar**, **Notch**, or **Floating Island**; **Top-Center**, **Top-Right**, or **Top-Left**.
-- **Native Media Island & Beat-Reactive Slim Line** — Live SMTC album art, clean non-overlapping track + timer + WASAPI loopback equalizer bars, a 3.8s Now Playing pulse on track start/change, and subtle beat-reactive micro-bars even while tucked.
-
-### Living Pulse Engine (Real-Time System Awareness)
-- **Wi-Fi Signal Tiers** — Native Win32 `wlanapi.dll` real-time alerts when signal drops below `80%`, `50%`, `20%`, disconnects, or reconnects.
-- **CPU, RAM & Chrome Surge Alerts** — Spots runaway apps or Chrome memory spikes with a 1-click **End** action right in the pill.
-- **Instant Mic & Camera Privacy Flashes** — Detects active mic/webcam access via Windows ConsentStore with a 1-click **Mute** toggle.
-- **Download Complete Action Pill** — Watches `~/Downloads` and surfaces a 7-second hover-locked pill with a 1-click **Reveal** button that opens Explorer with the exact file highlighted (via native `SHOpenFolderAndSelectItems`), then auto-hides cleanly if untouched.
-- **Battery, Bluetooth, USB & Audio Hotplug** — Live charger events, low battery/BT warnings, and instant `WM_DEVICECHANGE` audio/USB alerts.
-
-### System Clarity & Productivity
-- **Storage Radar** — Surfaces your heaviest folders, largest files (`>20 MB`), and exact byte-hashed duplicate files with 1-click Explorer reveal.
-- **Behind My Back** — Transparent Windows activity audit showing which apps recently accessed your microphone/camera (with timestamps), auto-start entries, top active network talkers, and active sleep blockers (`powercfg /requests`).
-- **Smart Window Layouts & Workspace Memory** — 1-click `Split 50/50`, `Code 65/35`, `Focus 75%`, `Tri-Pane`, and `2×2 Grid` layouts plus save/restore desktop workspace snapshots.
-- **Clipboard Vault with Smart Easter Eggs** — SQLite-backed history with live capture confirmation toasts, file-type badges, `#HEX` color swatch previews, JWT/JSON/URL helpers, and paste-as-plain-text.
-- **Actionable Notifications** — Full wrapped message previews with 1-click **Copy OTP**, **Open URL**, **Copy Message**, and **Snooze 15m**.
-- **LAN Drop (PC ↔ Phone over Wi-Fi)** — Drag any file onto Kuro (or click `+ Add File` / `+ Share Clip`) to spin up an instant local Wi-Fi link with a razor-sharp Direct2D QR code. Download on your phone or send photos, files (up to 256 MB into `Downloads\KuroDrop`), and text straight back to your PC clipboard — zero cloud, zero account, random per-session token.
-- **Audio Mixer, Universal Finder & AI Usage Limits** — 1-click output/input switching, per-app volume sliders, instant file/app/settings finder, and live Antigravity / Claude / Codex / Cursor quota bars.
-
----
-
-## Install
-
-### Option 1 — One-Line PowerShell Installer (Recommended)
-Installs `Kuro.exe` to `%LOCALAPPDATA%\Kuro`, creates a Start Menu shortcut, and launches immediately:
+Run in PowerShell to install the latest release into `%LOCALAPPDATA%\Kuro` and launch immediately:
 
 ```powershell
 irm https://raw.githubusercontent.com/ProbotisOP/kuro/main/install.ps1 | iex
 ```
 
-### Option 2 — Portable Standalone `.exe`
-Download `Kuro.exe` (`~2 MB`, zero installer, zero dependencies) from [**GitHub Releases**](https://github.com/ProbotisOP/kuro/releases/latest) and double-click to run. Enable **Start with Windows** from Settings or the System Tray right-click menu.
+Or download `Kuro.exe` directly from [**GitHub Releases**](https://github.com/ProbotisOP/kuro/releases/latest) and run it anywhere&mdash;no installer, no background services, no WebView2 runtime required.
 
 ---
 
-## Keyboard Shortcuts
+## What Kuro Does
+
+<div align="center">
+  <img src="docs/assets/readme-views.jpg" alt="Kuro Master-Detail Clipboard, Daylight Light Glass, LAN Drop QR, and System Health" width="100%" />
+</div>
+
+- **Top-Bezel Dynamic Island, Notch, or Hairline:** Lives quietly at the top edge of Windows 11, auto-tucks after 10 seconds, and passes clicks straight through via `SetWindowRgn` while idle. Wakes smoothly for live music, one-click OTP verification codes, and screenshot hover previews without stealing focus (`WS_EX_NOACTIVATE`).
+- **Wallpaper-Adaptive Liquid Glass:** Real Direct3D 11 HLSL refractive glass + DirectComposition paired with Windows Imaging Component 36-bucket harmonic wallpaper sampling across **Dark Glass**, **Emerald**, **Light Glass**, and **Obsidian**, animated with exact closed-form interruptible springs and click ripples.
+- **Home Hub (`Ctrl+Alt+Space`):** Live Windows SMTC media controls with WASAPI real-time audio spectrum, focus timer, and instant drawers for Stash, Notification Inbox, and LAN Drop.
+- **Quick Settings (`Ctrl+Alt+A`):** 2&times;2 connectivity tiles (Wi-Fi, Bluetooth, Focus Assist, Theme), full-pill Volume & Brightness sliders powered by direct kernel `\\.\LCD` `DeviceIoControl` (`IOCTL_VIDEO_SET_DISPLAY_BRIGHTNESS`, zero terminal popups, zero lag), plus 4&times;2 instant actions.
+- **Master-Detail Clipboard (`Ctrl+Alt+V`):** Filterable `All | Pictures | Texts | Files` history split into **Kept** and **Recent**, with live preview for screenshots, hex colors, URLs, formatted JSON, and decoded JWT headers, navigable completely by keyboard.
+- **LAN Drop:** Local Wi-Fi HTTP server with instant QR code to send files and notes between your phone and PC with zero cloud relay.
+- **AI Limits:** Track Claude, Codex, and Antigravity session & weekly usage quotas at a glance.
+- **System Health:** Live CPU/RAM/GPU vitals, Storage Radar disk breakdown, and Behind My Back privacy alerts.
+- **Workspaces & Spotlight Search (`Ctrl+Alt+S`):** One-click window snap layouts (`50/50`, `65/35`, `Focus`, `Tri-Pane`, `2x2`), saved workspace presets, local dev server status, plus fast search and inline math.
+
+---
+
+## Global Shortcuts
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Alt + Space` | Toggle full Kuro Command Deck |
-| `Volume Up / Down / Mute` | Native HUD inside the notch |
-| `Drag & Drop onto Kuro` | Stage files into **LAN Drop** and show live QR + Wi-Fi link |
-| `Esc` | Collapse to dormant notch |
-| `Right-click Tray Icon` | Switch theme, shape, position, startup, or quit |
+| `Ctrl + Alt + Space` | Toggle Kuro command island |
+| `Ctrl + Alt + V` | Open Master-Detail Clipboard |
+| `Ctrl + Alt + A` | Open Quick Settings |
+| `Ctrl + Alt + S` | Open Spotlight Search & calculator |
+| `Esc` | Collapse back to bezel |
+| `Mouse Wheel` (on header) | Cycle primary views |
+
+---
+
+## Architecture
+
+| Subsystem | Kuro | Typical Electron / WebView2 |
+| :--- | :--- | :--- |
+| **Executable size** | **3.5 MB** single `.exe` | 150&ndash;240 MB |
+| **Idle memory** | **~20&ndash;35 MB** RAM | 250&ndash;600 MB RAM |
+| **Browser processes** | **0** | 4&ndash;8 processes |
+| **Rendering** | Pure Rust + Win32 + Direct2D 1.1 + Direct3D 11 HLSL + DirectComposition | Chromium + DOM + CSS |
+| **Typography & icons** | Embedded variable `Inter` + `JetBrains Mono` (`IDWriteFactory5`) + 44 custom D2D vector icons | Bundled web fonts |
+| **Brightness control** | Direct kernel `\\.\LCD` `DeviceIoControl` (`<1 ms`) | WMI / PowerShell subprocesses |
 
 ---
 
 ## Build from Source
 
-Requires Windows 11, [Rust](https://rustup.rs/), and MSVC Build Tools (Windows 10/11 SDK with `rc.exe`):
+Requires Rust 1.80+ and the Windows 11 x64 MSVC toolchain:
 
 ```powershell
 git clone https://github.com/ProbotisOP/kuro.git
-cd kuro\src-tauri
-cargo build --release
-.\target\release\kuro.exe
+cd kuro
+cargo build --release --manifest-path src-tauri/Cargo.toml
 ```
+
+The standalone binary is produced at `src-tauri/target/release/kuro.exe`.
 
 ---
 
-<div align="center">
-  <p>Built by <a href="https://github.com/ProbotisOP"><strong>ProbotisOP</strong></a> · Licensed under <a href="LICENSE"><strong>GNU GPL-3.0</strong></a></p>
-  <p>Optical Liquid Glass HLSL shader, DXGI live desktop backdrop &amp; Smoked Obsidian glass rendering adapted from <a href="https://github.com/chals1029/ChalzDock"><strong>ChalzDock</strong></a> (GPL-3.0).</p>
-  <p>
-    <a href="https://github.com/ProbotisOP">GitHub</a> ·
-    <a href="https://x.com/ProbotisOP">X (@ProbotisOP)</a> ·
-    <a href="https://buymeacoffee.com/ProbotisOP">Buy Me a Coffee</a> ·
-    <a href="https://probotisop.github.io/kuro/">Live Website</a>
-  </p>
-</div>
+## License & Attribution
+
+Kuro is open source under the [**GNU General Public License v3.0**](LICENSE).
+
+Closed-form interruptible spring physics and wallpaper harmonic palette extraction are inspired by and adapted from [**fursonek/smooth**](https://github.com/fursonek/smooth) (MIT / Apache-2.0).

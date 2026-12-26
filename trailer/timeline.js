@@ -1,140 +1,87 @@
-// timeline.js — Single source of truth for Kuro Dark Tech Keynote trailer (36.0s, 120 BPM, 24 fps)
-export const BPM = 120;
-export const BEAT = 60 / BPM; // 0.5 s
-export const BAR = BEAT * 4;  // 2.0 s
-export const DUR = 38.0;
-export const ACCENT = '#34D399'; // Kuro Emerald-Mint
+// timeline.js — Kuro New UI Showcase Demo (42.0s, 124 BPM, 1920x1080)
+export const BPM = 124;
+export const BEAT = 60 / BPM; // 0.48387s
+export const BAR = BEAT * 4;  // 1.9355s
+export const DUR = 42.0;
 
 export const T = {
-  macroStart: 0.0,
-  stormStart: 2.0,
-  stormPeak: 6.5,
-  freezeStart: 10.0,
-  jCutShimmer: 10.75,
-  bladeDrop: 11.0,
-  collapseStart: 11.35,
-  collapseEnd: 13.6,
-  num1: 14.0,     // 2.0 MB (2.45s hold)
-  num2: 16.45,    // 0      (2.30s hold)
-  num3: 18.75,    // 44 MB  (2.40s hold)
-  mediaStart: 21.15,
-  pulsesStart: 24.4,
-  pulse1: 24.55,  // WI-FI 48%
-  pulse2: 25.55,  // MIC ACTIVE · MUTE
-  pulse3: 26.55,  // DOWNLOAD READY · REVEAL
-  clarityStart: 27.9,
-  layoutSnap: 29.4,
-  putAwayStart: 31.9,
-  tuckStart: 33.3,
-  heroStart: 33.7,
+  introStart: 0.0,
+  islandAppear: 1.95,
+  mediaWake: 3.10,
+  peekHover: 4.35,
+
+  homeClick: 5.80,
+  otpIn: 9.20,
+  otpCopy: 10.35,
+
+  quickOpen: 11.60,
+  brightDrag0: 13.00,
+  brightDrag1: 14.35,
+  volDrag0: 14.85,
+  volDrag1: 15.95,
+  shotClick: 16.75,
+
+  shotFlyIn: 17.30,
+  shotHover: 18.65,
+  clipsOpen: 20.30,
+  clipsDown: 22.15,
+
+  dropOpen: 24.20,
+  limitsOpen: 26.60,
+  healthOpen: 28.80,
+  workOpen: 31.00,
+  workSnap: 32.00,
+  searchOpen: 33.25,
+
+  themeViolet: 34.80,
+  themeEmerald: 35.95,
+  themeLight: 37.10,
+  retract: 38.65,
+  finale: 39.25,
   end: DUR,
 };
 
-// Bottom-center keynote caption toasts (never over giant numbers or final hero title)
 export const CUES = [
-  { t0: 0.4,  t1: 3.4,  text: 'Most desktop utilities embed an entire browser.' },
-  { t0: 4.0,  t1: 8.6,  text: 'Eight background processes. Over 600 MB of RAM.' },
-  { t0: 11.6, t1: 13.8, text: 'Meet Kuro. Compiled straight to Direct2D.' },
-  { t0: 21.2, t1: 24.1, text: 'Wakes on hover. Pulses with your audio.' },
-  { t0: 24.6, t1: 27.7, text: 'Real-time Wi-Fi, privacy, and download pulses.' },
-  { t0: 28.1, t1: 31.6, text: 'Storage Radar, privacy audit, and 1-click layouts.' },
+  { t0: 2.1,  t1: 5.5,  tag: 'DYNAMIC ISLAND',   key: null,            text: 'Lives quietly at the top of Windows 11. Wakes on hover.' },
+  { t0: 6.0,  t1: 8.9,  tag: 'HOME',             key: 'Ctrl+Alt+Space', text: 'Media with live spectrum, focus timer, stash & inbox.' },
+  { t0: 9.3,  t1: 11.4, tag: 'LIVE OTP',         key: null,            text: 'Verification codes surface automatically — 1-click copy.' },
+  { t0: 11.8, t1: 16.5, tag: 'QUICK SETTINGS',   key: 'Ctrl+Alt+A',    text: 'Instant kernel brightness, volume, Wi-Fi & quick actions.' },
+  { t0: 17.4, t1: 20.1, tag: 'SCREENSHOT PILL',  key: null,            text: 'Screenshots fly straight into the island. Hover to inspect.' },
+  { t0: 20.5, t1: 24.0, tag: 'CLIPBOARD',        key: 'Ctrl+Alt+V',    text: 'Master-detail history for images, colours, links & files.' },
+  { t0: 24.3, t1: 26.4, tag: 'LAN DROP',         key: null,            text: 'PC ↔ Phone QR transfer over local Wi-Fi. Zero cloud.' },
+  { t0: 26.7, t1: 28.6, tag: 'AI LIMITS',        key: null,            text: 'Live local quota rings & spend for Claude, Codex & more.' },
+  { t0: 28.9, t1: 30.8, tag: 'SYSTEM HEALTH',    key: null,            text: 'CPU, RAM & storage gauges, heavy app killer & privacy audit.' },
+  { t0: 31.1, t1: 33.1, tag: 'WORKSPACES',       key: null,            text: '1-click window snaps, saved layouts & local dev servers.' },
+  { t0: 33.3, t1: 34.7, tag: 'SEARCH',           key: 'Ctrl+Alt+S',    text: 'Instant app & file search with inline calculator.' },
+  { t0: 34.9, t1: 38.4, tag: 'ADAPTIVE GLASS',   key: null,            text: 'Harmonic glass palette adapts automatically to your wallpaper.' },
 ];
 
-// Deterministic WebView2 process cards for the Bloat Storm (48 items)
-const PROC_NAMES = [
-  'msedgewebview2.exe (Renderer)',
-  'msedgewebview2.exe (GPU)',
-  'msedgewebview2.exe (Utility)',
-  'msedgewebview2.exe (Network)',
-  'msedgewebview2.exe (Audio)',
-  'electron_helper.exe (V8)',
-  'webview_broker.exe (IPC)',
-  'chromium_crashpad.exe',
-];
-const RAM_MB = [118, 94, 86, 72, 64, 58, 49, 41];
-
-export function buildStormCards() {
-  const cards = [];
-  // Card 0 is the hero macro card at center
-  cards.push({
-    id: 0,
-    tSpawn: 0.15,
-    name: 'msedgewebview2.exe',
-    sub: 'Renderer · GPU · Utility',
-    mb: 84,
-    x: 960,
-    y: 540,
-    z: 0.0,
-    rot: 0,
-    badge: '1',
-    stream: 0,
-  });
-  // Cards 1..47 spawn on accelerating grid from 2.0s to 9.4s
-  let seed = 1337;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  for (let i = 1; i < 48; i++) {
-    const u = (i - 1) / 46;
-    const tSpawn = 2.0 + Math.pow(u, 0.72) * 7.25;
-    const angle = i * 2.399963 + rnd() * 0.35; // golden angle spiral spread
-    const rad = 180 + Math.sqrt(u) * 760;
-    const x = 960 + Math.cos(angle) * rad * 1.28;
-    const y = 540 + Math.sin(angle) * rad * 0.72;
-    const z = (rnd() - 0.42) * 0.42;
-    const rot = (rnd() - 0.5) * 0.16;
-    const idx = i % PROC_NAMES.length;
-    cards.push({
-      id: i,
-      tSpawn,
-      name: PROC_NAMES[idx],
-      sub: `PID ${4120 + i * 37} · High Memory`,
-      mb: RAM_MB[idx] + Math.floor(rnd() * 24),
-      x,
-      y,
-      z,
-      rot,
-      badge: i % 3 === 0 ? `${Math.floor(12 + rnd() * 88)}` : null,
-      stream: i % 3,
-    });
-  }
-  return cards;
-}
-
-export const STORM_CARDS = buildStormCards();
-
-// Event table shared with mix.py for exact frame-locked foley
 export function buildEvents() {
-  const ev = [];
-  ev.push({ t: 0.15, type: 'macro_pop' });
-  for (let i = 1; i < STORM_CARDS.length; i++) {
-    const c = STORM_CARDS[i];
-    const pan = Math.max(-0.85, Math.min(0.85, (c.x - 960) / 960));
-    ev.push({ t: c.tSpawn, type: 'bloat_spawn', pan, idx: i });
-  }
-  ev.push({ t: T.freezeStart, type: 'freeze' });
-  ev.push({ t: T.jCutShimmer, type: 'jcut_shimmer' });
-  ev.push({ t: T.bladeDrop, type: 'blade_hit' });
-  ev.push({ t: T.collapseStart, type: 'collapse_whoosh' });
-  for (let i = 0; i < 16; i++) {
-    ev.push({ t: T.collapseStart + 0.25 + i * 0.085, type: 'snap_chime', idx: i });
-  }
-  // Number scrambles + locks
-  [T.num1, T.num2, T.num3].forEach((t0, idx) => {
-    ev.push({ t: t0, type: 'num_scramble', idx });
-    ev.push({ t: t0 + 0.36, type: 'num_lock', idx });
-  });
-  ev.push({ t: T.mediaStart, type: 'panel_expand' });
-  ev.push({ t: T.pulse1, type: 'pulse_pop', pan: -0.45, idx: 0 });
-  ev.push({ t: T.pulse2, type: 'pulse_pop', pan: 0.0, idx: 1 });
-  ev.push({ t: T.pulse3, type: 'pulse_pop', pan: 0.45, idx: 2 });
-  ev.push({ t: T.clarityStart, type: 'panel_expand' });
-  ev.push({ t: T.layoutSnap, type: 'layout_snap' });
-  ev.push({ t: T.putAwayStart, type: 'retract_tick', idx: 0 });
-  ev.push({ t: T.putAwayStart + 0.45, type: 'retract_tick', idx: 1 });
-  ev.push({ t: T.putAwayStart + 0.9, type: 'retract_tick', idx: 2 });
-  ev.push({ t: T.tuckStart, type: 'tuck_shimmer' });
-  ev.push({ t: T.heroStart, type: 'hero_sweep' });
-  return ev;
+  return [
+    { t: 0.05,          type: 'intro_bloom' },
+    { t: T.islandAppear,type: 'pill_pop' },
+    { t: T.mediaWake,   type: 'pill_morph' },
+    { t: T.peekHover,   type: 'hover_wake' },
+    { t: T.homeClick,   type: 'click_open' },
+    { t: T.otpIn,       type: 'otp_ping' },
+    { t: T.otpCopy,     type: 'click_confirm' },
+    { t: T.quickOpen,   type: 'click_open' },
+    { t: T.brightDrag0, type: 'slider_sweep', dur: 1.25 },
+    { t: T.volDrag0,    type: 'slider_sweep', dur: 1.0 },
+    { t: T.shotClick,   type: 'shutter_click' },
+    { t: T.shotFlyIn,   type: 'pill_morph' },
+    { t: T.shotHover,   type: 'hover_wake' },
+    { t: T.clipsOpen,   type: 'click_open' },
+    { t: T.clipsDown,   type: 'key_tick' },
+    { t: T.dropOpen,    type: 'tab_switch', idx: 0 },
+    { t: T.limitsOpen,  type: 'tab_switch', idx: 1 },
+    { t: T.healthOpen,  type: 'tab_switch', idx: 2 },
+    { t: T.workOpen,    type: 'tab_switch', idx: 3 },
+    { t: T.workSnap,    type: 'layout_snap' },
+    { t: T.searchOpen,  type: 'key_tick' },
+    { t: T.themeEmerald,type: 'theme_shift', idx: 0 },
+    { t: T.themeLight,  type: 'theme_shift', idx: 1 },
+    { t: T.retract,     type: 'tuck_shimmer' },
+    { t: T.finale,      type: 'finale_chime' },
+  ];
 }
